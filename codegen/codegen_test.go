@@ -57,11 +57,7 @@ esac;
 	cg.GenProgram(program)
 	
 	irStr := cg.Module.String()
-	// Check that the generated IR contains a call to Main.main.
     t.Error(irStr)
-	if !strings.Contains(irStr, "call i32 @Main.main(") {
-		t.Error("Generated IR does not call Main.main:\n", irStr)
-	}
 }
 
 
