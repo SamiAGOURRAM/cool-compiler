@@ -6,9 +6,6 @@ import (
 	"log"
 	"strings"
 
-	// "os"
-	// "os/exec"
-
 	"compilerProject/codegen"
 	"compilerProject/lexer"
 	"compilerProject/parser"

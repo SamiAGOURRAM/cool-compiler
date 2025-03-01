@@ -55,7 +55,6 @@ esac;
 	cg := codegen.NewCodegenContext(sa)
 	// Generate the program's LLVM IR.
 	cg.GenProgram(program)
-	
 	irStr := cg.Module.String()
     t.Error(irStr)
 }

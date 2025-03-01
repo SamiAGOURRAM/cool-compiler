@@ -231,7 +231,6 @@ func (sa *SemanticAnalyser) Analyze(program *ast.Program) {
 
 	// 4. Build symbol tables for classes and features
 	sa.buildClassesSymboltables(program) // Updated to match the new SymbolTable structure
-	// sa.buildSymbolTables(program)        // Updated to match the new SymbolTable structure
 
 	// 5. Perform type checking
 	sa.typeCheck(program) // Updated to match the new SymbolTable structure

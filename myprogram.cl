@@ -1,16 +1,20 @@
-class Main {
+
+class B {
+
+    method_string() : String {
+        "sami";
+    };
+};
+
+class Main inherits B{
+    method_string () : String{
+        "not hello"
+    }; 
     io : IO <- new IO;
-                    main() : Int {
-                        {
-                            let i : Int <- 5 in {
-                                while (0< i) loop
-                                {
-                                    i <- i - 1;
-                                    io.out_int(i)
-                                }
-                                pool;
-                                i
-                            };
-                        }
-                    };
-                };
+    main() : Int {
+                {
+                    io.out_string(self.method_string());
+                0;
+                }
+    };
+};

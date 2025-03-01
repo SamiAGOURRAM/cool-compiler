@@ -467,6 +467,10 @@ func (p *Parser) parseBlock() ast.Expression {
         p.nextToken()
     }
 
+    if p.curTokenIs(lexer.SEMI) {
+        p.nextToken()
+    }
+
     // Ensure we end with a closing '}'
     if !p.curTokenIs(lexer.RBRACE) {
         p.currentError(lexer.RBRACE)
@@ -1003,6 +1007,10 @@ func (p *Parser) parseMethodDefinition() ast.Feature {
     p.nextToken()
     fmt.Printf("Parsing method body...\n")
     method.BodyExpr = p.ParseExpression(LOWEST)
+
+    if p.peekTokenIs(lexer.SEMI) {
+        p.nextToken()
+    }
 
     // Expect '}' for the end of the method body
     if !p.expectAndPeek(lexer.RBRACE) {

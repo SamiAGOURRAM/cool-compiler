@@ -1,19 +1,23 @@
+%Class.Int = type { i8*, i32 }
 %Class.String = type { i8*, i8* }
 %Class.Bool = type { i8*, i1 }
+%Class.B = type { i8* }
 %Class.Main = type { i8*, %Class.IO* }
 %Class.Object = type { i8* }
 %Class.IO = type { i8* }
-%Class.Int = type { i8*, i32 }
 
 @.str.printf = global [3 x i8] c"%s\0A"
 @.str.printf_int = global [3 x i8] c"%d\0A"
 @case_abort_msg = global [26 x i8] c"ERROR: Case match failed!\0A"
+@vtable_String = global [0 x i8*] []
+@vtable_IO = global [2 x i8*] [i8* bitcast (%Class.IO* (%Class.IO*, %Class.Int*)* @IO.out_int to i8*), i8* bitcast (%Class.IO* (%Class.IO*, %Class.String*)* @IO.out_string to i8*)]
 @vtable_Object = global [0 x i8*] []
 @vtable_Int = global [0 x i8*] []
 @vtable_Bool = global [0 x i8*] []
-@vtable_String = global [0 x i8*] []
-@vtable_IO = global [2 x i8*] [i8* bitcast (%Class.IO* (%Class.IO*, %Class.Int*)* @IO.out_int to i8*), i8* bitcast (%Class.IO* (%Class.IO*, %Class.String*)* @IO.out_string to i8*)]
-@vtable_Main = constant [1 x i8*] [i8* bitcast (%Class.Int* (%Class.Main*)* @Main.main to i8*)]
+@vtable_B = constant [1 x i8*] [i8* bitcast (%Class.String* (%Class.B*)* @B.method_string to i8*)]
+@vtable_Main = constant [2 x i8*] [i8* bitcast (%Class.String* (%Class.Main*)* @Main.method_string to i8*), i8* bitcast (%Class.Int* (%Class.Main*)* @Main.main to i8*)]
+@.str.10 = global [4 x i8] c"sami"
+@.str.11 = global [9 x i8] c"not hello"
 
 declare i32 @printf(i8* %format, ...)
 
@@ -107,77 +111,69 @@ entry:
 	ret %Class.IO* %self
 }
 
+define %Class.String* @B.method_string(%Class.B* %self) {
+entry:
+	%0 = call i8* @malloc(i32 16)
+	%1 = bitcast i8* %0 to %Class.String*
+	%2 = call %Class.String* @String.init(%Class.String* %1)
+	%3 = getelementptr %Class.String, %Class.String* %1, i32 0, i32 1
+	%4 = bitcast [4 x i8]* @.str.10 to i8*
+	store i8* %4, i8** %3
+	ret %Class.String* %1
+}
+
+define %Class.String* @Main.method_string(%Class.Main* %self) {
+entry:
+	%0 = getelementptr %Class.Main, %Class.Main* %self, i32 0, i32 1
+	%1 = call i8* @malloc(i32 16)
+	%2 = bitcast i8* %1 to %Class.String*
+	%3 = call %Class.String* @String.init(%Class.String* %2)
+	%4 = getelementptr %Class.String, %Class.String* %2, i32 0, i32 1
+	%5 = bitcast [9 x i8]* @.str.11 to i8*
+	store i8* %5, i8** %4
+	ret %Class.String* %2
+}
+
 define %Class.Int* @Main.main(%Class.Main* %self) {
 entry:
 	%0 = getelementptr %Class.Main, %Class.Main* %self, i32 0, i32 1
-	%1 = alloca %Class.Int*
-	%2 = call i8* @malloc(i32 12)
-	%3 = bitcast i8* %2 to %Class.Int*
-	%4 = call %Class.Int* @Int.init(%Class.Int* %3)
-	%5 = getelementptr %Class.Int, %Class.Int* %3, i32 0, i32 1
-	store i32 5, i32* %5
-	store %Class.Int* %3, %Class.Int** %1
-	br label %while_cond
-
-while_cond:
-	%6 = call i8* @malloc(i32 12)
-	%7 = bitcast i8* %6 to %Class.Int*
-	%8 = call %Class.Int* @Int.init(%Class.Int* %7)
-	%9 = getelementptr %Class.Int, %Class.Int* %7, i32 0, i32 1
-	store i32 0, i32* %9
-	%10 = load %Class.Int*, %Class.Int** %1
-	%11 = getelementptr %Class.Int, %Class.Int* %7, i32 0, i32 1
-	%12 = load i32, i32* %11
-	%13 = getelementptr %Class.Int, %Class.Int* %10, i32 0, i32 1
-	%14 = load i32, i32* %13
-	%15 = icmp slt i32 %12, %14
-	%16 = alloca %Class.Bool
-	%17 = call %Class.Bool* @Bool.init(%Class.Bool* %16)
-	%18 = getelementptr %Class.Bool, %Class.Bool* %16, i32 0, i32 1
-	store i1 %15, i1* %18
-	%19 = getelementptr %Class.Bool, %Class.Bool* %16, i32 0, i32 1
-	%20 = load i1, i1* %19
-	br i1 %20, label %while_body, label %while_exit
-
-while_body:
-	%21 = load %Class.Int*, %Class.Int** %1
-	%22 = call i8* @malloc(i32 12)
-	%23 = bitcast i8* %22 to %Class.Int*
-	%24 = call %Class.Int* @Int.init(%Class.Int* %23)
-	%25 = getelementptr %Class.Int, %Class.Int* %23, i32 0, i32 1
-	store i32 1, i32* %25
-	%26 = getelementptr %Class.Int, %Class.Int* %21, i32 0, i32 1
-	%27 = load i32, i32* %26
-	%28 = getelementptr %Class.Int, %Class.Int* %23, i32 0, i32 1
-	%29 = load i32, i32* %28
-	%30 = sub i32 %27, %29
-	%31 = alloca %Class.Int
-	%32 = call %Class.Int* @Int.init(%Class.Int* %31)
-	%33 = getelementptr %Class.Int, %Class.Int* %31, i32 0, i32 1
-	store i32 %30, i32* %33
-	store %Class.Int* %31, %Class.Int** %1
-	%34 = load %Class.IO*, %Class.IO** %0
-	%35 = getelementptr %Class.IO, %Class.IO* %34, i32 0, i32 0
-	%36 = load i8*, i8** %35
-	%37 = bitcast i8* %36 to i8**
-	%38 = getelementptr i8*, i8** %37, i32 0
-	%39 = load i8*, i8** %38
-	%40 = bitcast i8* %39 to %Class.IO* (%Class.IO*, %Class.Int*)*
-	%41 = load %Class.Int*, %Class.Int** %1
-	%42 = call %Class.IO* %40(%Class.IO* %34, %Class.Int* %41)
-	br label %while_cond
-
-while_exit:
-	%43 = load %Class.Int*, %Class.Int** %1
-	ret %Class.Int* %43
+	%1 = load %Class.IO*, %Class.IO** %0
+	%2 = getelementptr %Class.IO, %Class.IO* %1, i32 0, i32 0
+	%3 = load i8*, i8** %2
+	%4 = bitcast i8* %3 to i8**
+	%5 = getelementptr i8*, i8** %4, i32 1
+	%6 = load i8*, i8** %5
+	%7 = bitcast i8* %6 to %Class.IO* (%Class.IO*, %Class.String*)*
+	%8 = getelementptr %Class.Main, %Class.Main* %self, i32 0, i32 0
+	%9 = load i8*, i8** %8
+	%10 = bitcast i8* %9 to i8**
+	%11 = getelementptr i8*, i8** %10, i32 0
+	%12 = load i8*, i8** %11
+	%13 = bitcast i8* %12 to %Class.String* (%Class.Main*)*
+	%14 = call %Class.String* %13(%Class.Main* %self)
+	%15 = call %Class.IO* %7(%Class.IO* %1, %Class.String* %14)
+	%16 = call i8* @malloc(i32 12)
+	%17 = bitcast i8* %16 to %Class.Int*
+	%18 = call %Class.Int* @Int.init(%Class.Int* %17)
+	%19 = getelementptr %Class.Int, %Class.Int* %17, i32 0, i32 1
+	store i32 0, i32* %19
+	ret %Class.Int* %17
 }
 
 declare i8* @malloc(i32 %size)
 
+define %Class.B* @B.init(%Class.B* %self) {
+entry:
+	%0 = getelementptr %Class.B, %Class.B* %self, i32 0, i32 0
+	%1 = bitcast [1 x i8*]* @vtable_B to i8*
+	store i8* %1, i8** %0
+	ret %Class.B* %self
+}
+
 define %Class.Main* @Main.init(%Class.Main* %self) {
 entry:
 	%0 = getelementptr %Class.Main, %Class.Main* %self, i32 0, i32 0
-	%1 = bitcast [1 x i8*]* @vtable_Main to i8*
+	%1 = bitcast [2 x i8*]* @vtable_Main to i8*
 	store i8* %1, i8** %0
 	%2 = getelementptr %Class.Main, %Class.Main* %self, i32 0, i32 1
 	%3 = call i8* @malloc(i32 8)

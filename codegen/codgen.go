@@ -26,7 +26,7 @@ type CodegenContext struct {
 	CurrentClass   string              // current class name
 	Constructors   map[string]*ir.Func // New field: maps class names to their constructor functions
 	MethodFuncs    map[string]*ir.Func // Map from method name to LLVM function
-
+	ClassVTables   map[string][]methodEntry
 }
 
 // NewCodegenContext constructs a new CodegenContext using the given semantic analyzer.
@@ -44,6 +44,7 @@ func NewCodegenContext(semantAnalyzer *semant.SemanticAnalyser) *CodegenContext 
 		CurrentClass:    "",
 		Constructors:    make(map[string]*ir.Func),
 		MethodFuncs:     make(map[string]*ir.Func),
+		ClassVTables:    make(map[string][]methodEntry),
 	}
 
 	// Build LLVM types for all COOL classes.
@@ -208,65 +209,172 @@ func (ctx *CodegenContext) GenInt(i int64) value.Value {
 func (ctx *CodegenContext) BuildVTables() {
 	sa := ctx.Semant
 
+	// Process classes in an order that ensures parents are processed before children
+	processedClasses := make(map[string]bool)
+
+	// Helper function to process a class and its parents recursively
+	var processClass func(className string)
+	processClass = func(className string) {
+		// Skip if already processed
+		if processedClasses[className] {
+			return
+		}
+
+		// Get class info
+		classEntry, exists := sa.GlobalSymbolTable().LookupObject(className)
+		if !exists {
+			panic(fmt.Sprintf("Class %s not found in global symbol table", className))
+		}
+
+		// Process parent class first if it exists
+		if classEntry.Parent != "" && classEntry.Parent != className {
+			processClass(classEntry.Parent)
+		}
+
+		// Build vtable for this class
+		buildClassVTable(ctx, className)
+
+		// Mark as processed
+		processedClasses[className] = true
+	}
+
+	// Process all classes
 	for className := range ctx.LLVMClassTypes {
-		// Get method names for this class from the symbol table.
-		methodNames := getVtableMethodNames(className, sa)
-		slots := len(methodNames)
+		processClass(className)
+	}
+}
 
-		vtableName := fmt.Sprintf("vtable_%s", className)
+func buildClassVTable(ctx *CodegenContext, className string) {
+	sa := ctx.Semant
 
-		// Check if a global with this name already exists.
-		var global *ir.Global
-		for _, g := range ctx.Module.Globals {
-			if g.Name() == vtableName {
-				global = g
+	// Get class entry
+	classEntry, exists := sa.GlobalSymbolTable().LookupObject(className)
+	if !exists {
+		panic(fmt.Sprintf("Class %s not found in global symbol table", className))
+	}
+
+	vtableName := fmt.Sprintf("vtable_%s", className)
+
+	// Check if a global with this name already exists.
+	var global *ir.Global
+	for _, g := range ctx.Module.Globals {
+		if g.Name() == vtableName {
+			global = g
+			break
+		}
+	}
+
+	// Build complete vtable with inherited methods
+	var vtableEntries []methodEntry
+
+	// If we have a parent, start with the parent's vtable entries
+	if classEntry.Parent != "" && classEntry.Parent != className {
+		parentVtable := getVtableEntries(ctx, classEntry.Parent)
+		vtableEntries = append(vtableEntries, parentVtable...)
+	}
+
+	// Get methods for this class
+	var classMethodNames []string
+	if classEntry.Scope != nil {
+		for k := range classEntry.Scope.Methods {
+			classMethodNames = append(classMethodNames, k)
+		}
+		sort.Strings(classMethodNames)
+	}
+
+	// Override parent methods or add new ones
+	for _, methodName := range classMethodNames {
+		// Check if this method overrides a parent method
+		overrideIndex := -1
+		for i, entry := range vtableEntries {
+			if entry.name == methodName {
+				overrideIndex = i
 				break
 			}
 		}
 
-		// If there are no methods, create an empty array
-		if slots == 0 {
-			arrType := types.NewArray(0, types.I8Ptr)
-			emptyArray := constant.NewArray(arrType) // Empty array, no elements
-
-			if global == nil {
-				global = ctx.Module.NewGlobalDef(vtableName, emptyArray)
-				global.Immutable = true
-			} else {
-				global.Init = emptyArray
-			}
-			continue // Skip to the next class
+		// Construct function name
+		funcName := fmt.Sprintf("%s.%s", className, methodName)
+		fn := findFunctionByName(ctx.Module, funcName)
+		if fn == nil {
+			panic(fmt.Sprintf("Function %s not found in module", funcName))
 		}
 
-		// Create an LLVM array type with 'slots' elements of type i8*.
-		arrType := types.NewArray(uint64(slots), types.I8Ptr)
-
-		// Build the list of constant function pointers (each as an i8*).
-		entries := make([]constant.Constant, slots)
-		for i, methodName := range methodNames {
-			// Construct the function name as it is defined in your module,
-			// for example "IO.out_string" for class IO.
-			funcName := fmt.Sprintf("%s.%s", className, methodName)
-			fn := findFunctionByName(ctx.Module, funcName)
-			if fn == nil {
-				panic(fmt.Sprintf("Function %s not found in module", funcName))
+		if overrideIndex >= 0 {
+			// Override existing method
+			vtableEntries[overrideIndex] = methodEntry{
+				name:         methodName,
+				functionName: funcName,
 			}
-			// Bitcast the function pointer to i8*.
-			entries[i] = constant.NewBitCast(fn, types.I8Ptr)
-		}
-
-		// Create a constant array initializer from the entries.
-		constArray := constant.NewArray(arrType, entries...)
-
-		if global == nil {
-			global = ctx.Module.NewGlobalDef(vtableName, constArray)
-			global.Immutable = true
 		} else {
-			global.Init = constArray
+			// Add new method
+			vtableEntries = append(vtableEntries, methodEntry{
+				name:         methodName,
+				functionName: funcName,
+			})
 		}
 	}
+
+	// If there are no methods, create an empty array
+	if len(vtableEntries) == 0 {
+		arrType := types.NewArray(0, types.I8Ptr)
+		emptyArray := constant.NewArray(arrType) // Empty array, no elements
+
+		if global == nil {
+			global = ctx.Module.NewGlobalDef(vtableName, emptyArray)
+			global.Immutable = true
+		} else {
+			global.Init = emptyArray
+		}
+		return
+	}
+
+	// Create LLVM array of function pointers
+	arrType := types.NewArray(uint64(len(vtableEntries)), types.I8Ptr)
+	entries := make([]constant.Constant, len(vtableEntries))
+
+	for i, entry := range vtableEntries {
+		// Get the function from the module again
+		fn := findFunctionByName(ctx.Module, entry.functionName)
+		if fn == nil {
+			panic(fmt.Sprintf("Function %s not found in module", entry.functionName))
+		}
+
+		// Bitcast the function pointer to i8*
+		entries[i] = constant.NewBitCast(fn, types.I8Ptr)
+	}
+
+	// Create a constant array initializer
+	constArray := constant.NewArray(arrType, entries...)
+
+	if global == nil {
+		global = ctx.Module.NewGlobalDef(vtableName, constArray)
+		global.Immutable = true
+	} else {
+		global.Init = constArray
+	}
+
+	// Store the vtable structure for later reference
+	ctx.ClassVTables[className] = vtableEntries
 }
 
+// Helper struct to track method entries in vtables
+type methodEntry struct {
+	name         string
+	functionName string // Store function name instead of the function value
+}
+
+// Get the complete vtable entries for a class
+func getVtableEntries(ctx *CodegenContext, className string) []methodEntry {
+	// If we've already computed this vtable, return it
+	if entries, exists := ctx.ClassVTables[className]; exists {
+		return entries
+	}
+
+	// Otherwise, build it now
+	buildClassVTable(ctx, className)
+	return ctx.ClassVTables[className]
+}
 
 func getVtableMethodNames(className string, sa *semant.SemanticAnalyser) []string {
 	entry := sa.GlobalSymbolTable().ObjectEnv()[className].Scope.Methods
@@ -336,7 +444,6 @@ func (ctx *CodegenContext) GenString(s string) value.Value {
 	// Return the boxed String (a pointer to the heap-allocated %Class.String object).
 	return objPtr
 }
-
 
 func findFunctionByName(module *ir.Module, name string) *ir.Func {
 	for _, f := range module.Funcs {
@@ -543,7 +650,6 @@ func (ctx *CodegenContext) GenUnaryExpression(expr *ast.UnaryExpression) value.V
 	}
 }
 
-
 // BuildLLVMClassTypes builds an LLVM struct type for each COOL class based on the semantic analyzer's
 // global symbol table and class hierarchy. Each struct's layout is:
 //
@@ -689,7 +795,7 @@ func (ctx *CodegenContext) GenDynamicDispatch(expr *ast.DynamicDispatch) value.V
 	}
 
 	// 3. Compute the method index in the vtable for this class.
-	methodIndex := getMethodIndex(receiverStaticType, expr.Method.Value, ctx.Semant)
+	methodIndex := getMethodIndex(ctx, receiverStaticType, expr.Method.Value, ctx.Semant)
 
 	// 4. Get the vtable pointer from the receiver.
 	// Get actual struct type from pointer type
@@ -747,30 +853,19 @@ func getStaticTypeName(receiver ast.Expression, sa *semant.SemanticAnalyser, cur
 
 // getMethodIndex returns the index of methodName in the vtable for the class given by className.
 // It looks up the method in the symbol table (and recurses up the inheritance chain if necessary).
-func getMethodIndex(className string, methodName string, sa *semant.SemanticAnalyser) int {
-	// Look up the class entry in the global symbol table.
-	entry, exists := sa.GlobalSymbolTable().LookupObject(className)
-	if !exists || entry.Scope == nil {
-		panic(fmt.Sprintf("class %s not found in global symbol table", className))
-	}
-	// Retrieve the method environment from the class's scope.
-	// (Assume Methods is a map[string]*MethodEntry.)
-	var keys []string
-	for k := range entry.Scope.Methods {
-		keys = append(keys, k)
-	}
-	// For a stable order, sort the method names.
-	sort.Strings(keys)
-	for idx, k := range keys {
-		if k == methodName {
-			return idx
+func getMethodIndex(ctx *CodegenContext, className string, methodName string, sa *semant.SemanticAnalyser) int {
+
+	// Get the vtable entries for this class
+	vtable := getVtableEntries(ctx, className)
+
+	// Find the method in the vtable
+	for i, entry := range vtable {
+		if entry.name == methodName {
+			return i
 		}
 	}
-	// If not found in the current class, try the parent.
-	if entry.Parent != "" && entry.Parent != className {
-		return getMethodIndex(entry.Parent, methodName, sa)
-	}
-	panic(fmt.Sprintf("method %s not found in class %s", methodName, className))
+
+	panic(fmt.Sprintf("Method %s not found in class %s vtable", methodName, className))
 }
 
 // getFunctionTypeFromMethod returns an LLVM function type for a COOL method.
@@ -819,7 +914,7 @@ func (ctx *CodegenContext) GenStaticDispatch(expr *ast.StaticDispatch) value.Val
 
 	// 5. Use the explicit static type when computing the method index.
 	receiverStaticType := staticType
-	methodIndex := getMethodIndex(receiverStaticType, expr.Method.Value, ctx.Semant)
+	methodIndex := getMethodIndex(ctx, receiverStaticType, expr.Method.Value, ctx.Semant)
 
 	// 6. Extract the vtable pointer from the casted receiver.
 	//    Since castedReceiver is a pointer, we first get its pointed-to (struct) type.
@@ -1285,70 +1380,68 @@ func (ctx *CodegenContext) GenConstructor(class *ast.Class) *ir.Func {
 
 func (ctx *CodegenContext) GenNewExpression(expr *ast.NewExpression) value.Value {
 
-    var className string
-    if expr.Type.Value == "SELF_TYPE" {
-        className = ctx.CurrentClass
-    } else {
-        className = expr.Type.Value
-    }
+	var className string
+	if expr.Type.Value == "SELF_TYPE" {
+		className = ctx.CurrentClass
+	} else {
+		className = expr.Type.Value
+	}
 
-    // Retrieve the LLVM type for the class.
-    classLLVMType, exists := ctx.LLVMClassTypes[className]
-    if !exists {
-        panic(fmt.Sprintf("Type %s not found in LLVMClassTypes", className))
-    }
+	// Retrieve the LLVM type for the class.
+	classLLVMType, exists := ctx.LLVMClassTypes[className]
+	if !exists {
+		panic(fmt.Sprintf("Type %s not found in LLVMClassTypes", className))
+	}
 
-    // Compute the size of the object.
-    sizeVal := getSizeOf(classLLVMType)
+	// Compute the size of the object.
+	sizeVal := getSizeOf(classLLVMType)
 
-    // Look up (or declare) malloc.
-    var mallocFn *ir.Func
-    for _, f := range ctx.Module.Funcs {
-        if f.Name() == "malloc" {
-            mallocFn = f
-            break
-        }
-    }
-    if mallocFn == nil {
-        mallocFn = ctx.Module.NewFunc("malloc", types.I8Ptr, ir.NewParam("size", types.I32))
-    }
+	// Look up (or declare) malloc.
+	var mallocFn *ir.Func
+	for _, f := range ctx.Module.Funcs {
+		if f.Name() == "malloc" {
+			mallocFn = f
+			break
+		}
+	}
+	if mallocFn == nil {
+		mallocFn = ctx.Module.NewFunc("malloc", types.I8Ptr, ir.NewParam("size", types.I32))
+	}
 
-    // Allocate memory on the heap.
-    rawPtr := ctx.CurrentBlock.NewCall(mallocFn, sizeVal)
-    targetPtrType := types.NewPointer(classLLVMType)
-    objPtr := ctx.CurrentBlock.NewBitCast(rawPtr, targetPtrType)
+	// Allocate memory on the heap.
+	rawPtr := ctx.CurrentBlock.NewCall(mallocFn, sizeVal)
+	targetPtrType := types.NewPointer(classLLVMType)
+	objPtr := ctx.CurrentBlock.NewBitCast(rawPtr, targetPtrType)
 
-    // Look up the constructor.
-    ctor, exists := ctx.Constructors[className]
-    if !exists || ctor == nil {
-        panic(fmt.Sprintf("Constructor for class %s not found", className))
-    }
+	// Look up the constructor.
+	ctor, exists := ctx.Constructors[className]
+	if !exists || ctor == nil {
+		panic(fmt.Sprintf("Constructor for class %s not found", className))
+	}
 
-    // Call the constructor to initialize the object.
-    initializedObj := ctx.CurrentBlock.NewCall(ctor, objPtr)
-    return initializedObj
+	// Call the constructor to initialize the object.
+	initializedObj := ctx.CurrentBlock.NewCall(ctor, objPtr)
+	return initializedObj
 }
-
 
 func (ctx *CodegenContext) GenIsVoidExpression(expr *ast.IsVoidExpression) value.Value {
-    // Evaluate the inner expression.
-    v := ctx.GenExpr(expr.Expr)
-    
-    // Check if v is a pointer. If not, assume it's never void.
-    ptrType, ok := v.Type().(*types.PointerType)
-    var cmp value.Value
-    if !ok {
-        cmp = constant.NewInt(types.I1, 0)
-    } else {
-        // Create a null constant for the pointer type.
-        nullVal := constant.NewNull(ptrType)
-        // Compare v to null.
-        cmp = ctx.CurrentBlock.NewICmp(enum.IPredEQ, v, nullVal)
-    }
-    // Box the raw i1 into a Bool object.
-    return ctx.boxBool(cmp)
-}
+	// Evaluate the inner expression.
+	v := ctx.GenExpr(expr.Expr)
 
+	// Check if v is a pointer. If not, assume it's never void.
+	ptrType, ok := v.Type().(*types.PointerType)
+	var cmp value.Value
+	if !ok {
+		cmp = constant.NewInt(types.I1, 0)
+	} else {
+		// Create a null constant for the pointer type.
+		nullVal := constant.NewNull(ptrType)
+		// Compare v to null.
+		cmp = ctx.CurrentBlock.NewICmp(enum.IPredEQ, v, nullVal)
+	}
+	// Box the raw i1 into a Bool object.
+	return ctx.boxBool(cmp)
+}
 
 func (ctx *CodegenContext) GenWhileExpression(whileExpr *ast.WhileExpression) value.Value {
 	// Retrieve the current function from the current block.
@@ -1509,7 +1602,6 @@ func (ctx *CodegenContext) InstallBuiltinMethods() {
 
 	// --- Return self as required by the COOL spec ---
 	entryInt.NewRet(outIntFn.Params[0])
-	
 
 	fmt.Println(ctx.Module.String())
 }
@@ -1883,10 +1975,30 @@ func (ctx *CodegenContext) buildBaseVTables() {
 // boxInt allocates a new Int object, calls its constructor, and stores the given i32 value.
 func (ctx *CodegenContext) boxInt(val value.Value) value.Value {
 	intType := ctx.LLVMClassTypes["Int"]
-	objPtr := ctx.CurrentBlock.NewAlloca(intType)
+
+	// Allocate on heap instead of stack
+	mallocSize := constant.NewInt(types.I32, 12) // Size of Int object (adjust if needed)
+	// Look up (or declare) malloc.
+	var mallocFn *ir.Func
+	for _, f := range ctx.Module.Funcs {
+		if f.Name() == "malloc" {
+			mallocFn = f
+			break
+		}
+	}
+	if mallocFn == nil {
+		mallocFn = ctx.Module.NewFunc("malloc", types.I8Ptr, ir.NewParam("size", types.I32))
+	}
+	malloc := ctx.CurrentBlock.NewCall(mallocFn, mallocSize)
+
+	// Cast the malloc result to Int*
+	objPtr := ctx.CurrentBlock.NewBitCast(malloc, types.NewPointer(intType))
+
+	// Initialize the object
 	ctor := ctx.Constructors["Int"]
 	ctx.CurrentBlock.NewCall(ctor, objPtr)
-	// Field index 1 holds the actual integer value.
+
+	// Field index 1 holds the actual integer value
 	fieldPtr := ctx.CurrentBlock.NewGetElementPtr(
 		intType,
 		objPtr,
@@ -1894,6 +2006,7 @@ func (ctx *CodegenContext) boxInt(val value.Value) value.Value {
 		constant.NewInt(types.I32, 1),
 	)
 	ctx.CurrentBlock.NewStore(val, fieldPtr)
+
 	return objPtr
 }
 
@@ -1912,9 +2025,29 @@ func (ctx *CodegenContext) unboxInt(boxed value.Value) value.Value {
 // boxBool allocates a new Bool object, calls its constructor, and stores the given i1 value.
 func (ctx *CodegenContext) boxBool(val value.Value) value.Value {
 	boolType := ctx.LLVMClassTypes["Bool"]
-	objPtr := ctx.CurrentBlock.NewAlloca(boolType)
+
+	// Allocate on heap instead of stack (adjust size if needed)
+	mallocSize := constant.NewInt(types.I32, 8) // Size of Bool object
+	// Look up (or declare) malloc.
+	var mallocFn *ir.Func
+	for _, f := range ctx.Module.Funcs {
+		if f.Name() == "malloc" {
+			mallocFn = f
+			break
+		}
+	}
+	if mallocFn == nil {
+		mallocFn = ctx.Module.NewFunc("malloc", types.I8Ptr, ir.NewParam("size", types.I32))
+	}
+	mallocCall := ctx.CurrentBlock.NewCall(mallocFn, mallocSize)
+
+	// Cast the malloc result to Bool*
+	objPtr := ctx.CurrentBlock.NewBitCast(mallocCall, types.NewPointer(boolType))
+
+	// Initialize the object using its constructor.
 	ctor := ctx.Constructors["Bool"]
 	ctx.CurrentBlock.NewCall(ctor, objPtr)
+
 	// Field index 1 holds the actual boolean value.
 	fieldPtr := ctx.CurrentBlock.NewGetElementPtr(
 		boolType,
@@ -1925,6 +2058,7 @@ func (ctx *CodegenContext) boxBool(val value.Value) value.Value {
 	ctx.CurrentBlock.NewStore(val, fieldPtr)
 	return objPtr
 }
+
 
 // unboxBool loads the i1 value stored in the Bool object.
 func (ctx *CodegenContext) unboxBool(boxed value.Value) value.Value {
