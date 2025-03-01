@@ -258,6 +258,117 @@ func TestFullPipelineSemanticAnalysis(t *testing.T) {
             `,
             expectErrors: true,
         },
+		{
+			name: "Valid array creation and use",
+			input: `
+				class Main {
+					main() : Int {
+						let arr : Array[Int] <- new Array[Int](10) in {
+						
+							arr[0] <- 5;
+							arr[1] <- 10;
+							arr[2] <- arr[0] + arr[1];
+							arr[2]
+		
+						}
+					};
+				};
+			`,
+			expectErrors: false,
+		},
+		
+		{
+			name: "Invalid array element type",
+			input: `
+				class Main {
+					main() : Int {
+						let arr : Array[NonExistentType] <- new Array[NonExistentType](10) in {
+							0
+						}
+					};
+				};
+			`,
+			expectErrors: true,
+		},
+		
+		{
+			name: "Array size not an Int",
+			input: `
+				class Main {
+					main() : Int {
+						let arr : Array[Int] <- new Array[Int]("ten") in {
+							0
+						}
+					};
+				};
+			`,
+			expectErrors: true,
+		},
+		
+		{
+			name: "Array index not an Int",
+			input: `
+				class Main {
+					main() : Int {
+						let arr : Array[Int] <- new Array[Int](10) in {
+							arr["zero"] <- 5;
+							0
+						}
+					};
+				};
+			`,
+			expectErrors: true,
+		},
+		
+		{
+			name: "Accessing non-array with index",
+			input: `
+				class Main {
+					main() : Int {
+						let x : Int <- 5 in {
+							x[0] <- 10;
+							0
+						}
+					};
+				};
+			`,
+			expectErrors: true,
+		},
+		
+		{
+			name: "Array element type mismatch in assignment",
+			input: `
+				class Main {
+					main() : Int {
+						let arr : Array[Int] <- new Array[Int](10) in {
+							arr[0] <- "string";
+							0
+						}
+					};
+				};
+			`,
+			expectErrors: true,
+		},
+		
+		
+		{
+			name: "Array assignment type mismatch",
+			input: `
+				class Main {
+					main() : Int {
+						let
+							intArr : Array[Int] <- new Array[Int](5),
+							strArr : Array[String] <- new Array[String](5)
+						in {
+							intArr <- strArr;
+							0
+						}
+					};
+				};
+			`,
+			expectErrors: true,
+		},
+		
         {
             name: "If condition non-boolean",
             input: `

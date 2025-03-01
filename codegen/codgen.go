@@ -5,7 +5,7 @@ import (
 	"compilerProject/semant"
 	"fmt"
 	"sort"
-
+	"strings"
 	"github.com/llir/llvm/ir"
 	"github.com/llir/llvm/ir/constant"
 	"github.com/llir/llvm/ir/enum"
@@ -27,6 +27,8 @@ type CodegenContext struct {
 	Constructors   map[string]*ir.Func // New field: maps class names to their constructor functions
 	MethodFuncs    map[string]*ir.Func // Map from method name to LLVM function
 	ClassVTables   map[string][]methodEntry
+	CurrentMethod *ast.Method // Add this field
+
 }
 
 // NewCodegenContext constructs a new CodegenContext using the given semantic analyzer.
@@ -119,14 +121,37 @@ func (ctx *CodegenContext) GenExpr(expr ast.Expression) value.Value {
 // GenVar generates code for variable lookup ([Var]).
 // If the identifier is "self", it defers to GenSelf; otherwise, it loads the variable's value.
 func (ctx *CodegenContext) GenVar(id *ast.ObjectIdentifier) value.Value {
-	if id.Value == "self" {
-		return ctx.GenSelf()
-	}
-	ptr, ok := ctx.LLVMSymbolTable[id.Value]
-	if !ok {
-		panic("undefined variable in gen var: " + id.Value)
-	}
-	return ctx.CurrentBlock.NewLoad(ptr.Type().(*types.PointerType).ElemType, ptr)
+    if id.Value == "self" {
+        return ctx.GenSelf()
+    }
+    
+    val, ok := ctx.LLVMSymbolTable[id.Value]
+    if !ok {
+        panic("undefined variable in gen var: " + id.Value)
+    }
+    
+    // Check if this identifier is a parameter in the current method
+    isParam := false
+    if ctx.CurrentMethod != nil {
+        for _, formal := range ctx.CurrentMethod.Formals {
+            if formal.Name.Value == id.Value {
+                isParam = true
+                break
+            }
+        }
+    }
+    
+    if isParam {
+        // For parameters, they're already pointers to objects, return as is
+        return val
+    } else {
+        // For attributes, they're pointers that need to be loaded
+        ptrType, ok := val.Type().(*types.PointerType)
+        if !ok {
+            panic(fmt.Sprintf("expected pointer type for %s, got %T", id.Value, val.Type()))
+        }
+        return ctx.CurrentBlock.NewLoad(ptrType.ElemType, val)
+    }
 }
 
 // GenSelf generates code for the 'self' expression ([Self]).
@@ -554,38 +579,58 @@ func (ctx *CodegenContext) GenInfixExpression(expr *ast.InfixExpression) value.V
 		case "*":
 			result = ctx.CurrentBlock.NewMul(leftUnboxed, rightUnboxed)
 		case "/":
+			// Check for division by zero
 			zero := constant.NewInt(types.I32, 0)
 			cmp := ctx.CurrentBlock.NewICmp(enum.IPredEQ, rightUnboxed, zero)
 			fn := ctx.CurrentBlock.Parent
 			okBlock := fn.NewBlock("div_ok")
 			errorBlock := fn.NewBlock("div_error")
-			mergeBlock := fn.NewBlock("div_merge")
 			ctx.CurrentBlock.NewCondBr(cmp, errorBlock, okBlock)
-
-			// Error block: abort on division by zero.
+		
+			// Error block: print error message and abort
 			ctx.CurrentBlock = errorBlock
-			var abortFn *ir.Func
-			for _, f := range ctx.Module.Funcs {
-				if f.Name() == "abort" {
-					abortFn = f
+			
+			// Create global string for div by zero error message if not exists
+			var divZeroMsgGlobal *ir.Global
+			for _, g := range ctx.Module.Globals {
+				if g.Name() == "div_zero_msg" {
+					divZeroMsgGlobal = g
 					break
 				}
 			}
-			if abortFn == nil {
-				abortFn = ctx.Module.NewFunc("abort", types.Void)
+			if divZeroMsgGlobal == nil {
+				divZeroMsg := constant.NewCharArrayFromString("ERROR: Division by zero\n")
+				divZeroMsgGlobal = ctx.Module.NewGlobalDef("div_zero_msg", divZeroMsg)
 			}
-			ctx.CurrentBlock.NewCall(abortFn)
+			
+			// Find printf function
+			var printfFunc *ir.Func
+			for _, f := range ctx.Module.Funcs {
+				if f.Name() == "printf" {
+					printfFunc = f
+					break
+				}
+			}
+			
+			// Print error message
+			msgPtr := ctx.CurrentBlock.NewBitCast(divZeroMsgGlobal, types.I8Ptr)
+			ctx.CurrentBlock.NewCall(printfFunc, msgPtr)
+			
+			// Call exit with code 1
+			var exitFunc *ir.Func
+			for _, f := range ctx.Module.Funcs {
+				if f.Name() == "exit" {
+					exitFunc = f
+					break
+				}
+			}
+			ctx.CurrentBlock.NewCall(exitFunc, constant.NewInt(types.I32, 1))
 			ctx.CurrentBlock.NewUnreachable()
-
-			// Ok block: perform division.
+		
+			// Ok block: perform division and continue
 			ctx.CurrentBlock = okBlock
 			result = ctx.CurrentBlock.NewSDiv(leftUnboxed, rightUnboxed)
-			ctx.CurrentBlock.NewBr(mergeBlock)
-
-			// Merge block: create phi for division result.
-			ctx.CurrentBlock = mergeBlock
-			phi := mergeBlock.NewPhi(&ir.Incoming{X: result, Pred: okBlock})
-			result = phi
+			
 		}
 		// Box the result back into an Int object.
 		return ctx.boxInt(result)
@@ -602,12 +647,51 @@ func (ctx *CodegenContext) GenInfixExpression(expr *ast.InfixExpression) value.V
 		}
 		return ctx.boxBool(cmpRes)
 
-	// Equality: assume comparing Ints for simplicity.
 	case "=":
-		leftUnboxed := ctx.unboxInt(leftBoxed)
-		rightUnboxed := ctx.unboxInt(rightBoxed)
-		cmpRes := ctx.CurrentBlock.NewICmp(enum.IPredEQ, leftUnboxed, rightUnboxed)
-		return ctx.boxBool(cmpRes)
+		// Check the types of the operands
+		leftType := ctx.getTypeOfValue(leftBoxed)
+		rightType := ctx.getTypeOfValue(rightBoxed)
+		
+		// If comparing strings
+		if leftType == "String" && rightType == "String" {
+			// Extract the char* pointers from String objects
+			leftStrPtr := ctx.extractStringPtr(leftBoxed)
+			rightStrPtr := ctx.extractStringPtr(rightBoxed)
+			
+			// Call strcmp from libc
+			var strcmpFunc *ir.Func
+			for _, f := range ctx.Module.Funcs {
+				if f.Name() == "strcmp" {
+					strcmpFunc = f
+					break
+				}
+			}
+			if strcmpFunc == nil {
+				// Declare strcmp if not already declared
+				strcmpFunc = ctx.Module.NewFunc("strcmp", types.I32, 
+					ir.NewParam("s1", types.I8Ptr),
+					ir.NewParam("s2", types.I8Ptr))
+			}
+			
+			// strcmp returns 0 if strings are equal
+			cmpResult := ctx.CurrentBlock.NewCall(strcmpFunc, leftStrPtr, rightStrPtr)
+			cmpIsZero := ctx.CurrentBlock.NewICmp(enum.IPredEQ, cmpResult, constant.NewInt(types.I32, 0))
+			return ctx.boxBool(cmpIsZero)
+		} else if leftType == "Int" && rightType == "Int" {
+			leftUnboxed := ctx.unboxInt(leftBoxed)
+			rightUnboxed := ctx.unboxInt(rightBoxed)
+			cmpRes := ctx.CurrentBlock.NewICmp(enum.IPredEQ, leftUnboxed, rightUnboxed)
+			return ctx.boxBool(cmpRes)
+		}else if leftType == "Bool" && rightType == "Bool" {
+			leftUnboxed := ctx.unboxBool(leftBoxed)
+			rightUnboxed := ctx.unboxBool(rightBoxed)
+			cmpRes := ctx.CurrentBlock.NewICmp(enum.IPredEQ, leftUnboxed, rightUnboxed)
+			return ctx.boxBool(cmpRes)
+		}else {
+			// Just compare the pointers
+			cmpRes := ctx.CurrentBlock.NewICmp(enum.IPredEQ, leftBoxed, rightBoxed)
+			return ctx.boxBool(cmpRes)
+		}
 
 	// Logical operators: assume operands are Bool objects.
 	case "&":
@@ -972,7 +1056,7 @@ func (ctx *CodegenContext) GenLetExpression(expr *ast.LetExpression) value.Value
 			saved[name] = old
 		}
 		// Map the COOL declared type to an LLVM type.
-		llvmType := ctx.MapCoolTypeToLLVM(binding.Type.Value)
+		llvmType := ctx.MapCoolTypeToLLVM(binding.Type.GetValue())
 		// Allocate space for the variable (in the current block).
 		ptr := ctx.CurrentBlock.NewAlloca(llvmType)
 
@@ -982,7 +1066,7 @@ func (ctx *CodegenContext) GenLetExpression(expr *ast.LetExpression) value.Value
 			initVal = ctx.GenExpr(binding.Init)
 		} else {
 			// No initialization: use default values and box them.
-			switch binding.Type.Value {
+			switch binding.Type.GetValue() {
 			case "Int":
 				initVal = ctx.boxInt(constant.NewInt(types.I32, 0))
 			case "Bool":
@@ -1713,6 +1797,9 @@ func (ctx *CodegenContext) DeclareMethod(class *ast.Class, method *ast.Method) *
 
 // GenMethodBody generates the body for a previously declared method
 func (ctx *CodegenContext) GenMethodBody(class *ast.Class, method *ast.Method) {
+	oldMethod := ctx.CurrentMethod
+    ctx.CurrentMethod = method
+
 	funcName := fmt.Sprintf("%s.%s", class.Name.Value, method.Name.Value)
 	fn, exists := ctx.MethodFuncs[funcName]
 	if !exists {
@@ -1799,9 +1886,10 @@ func (ctx *CodegenContext) GenMethodBody(class *ast.Class, method *ast.Method) {
 
 	// Restore context.
 	ctx.CurrentBlock = oldBlock
-	ctx.Self = oldSelf
-	ctx.CurrentClass = oldClass
-	ctx.LLVMSymbolTable = oldSymbolTable
+    ctx.Self = oldSelf
+    ctx.CurrentClass = oldClass
+    ctx.CurrentMethod = oldMethod  // Restore the previous method
+    ctx.LLVMSymbolTable = oldSymbolTable
 }
 
 // GenMethod is the combined method for backward compatibility
@@ -1891,22 +1979,21 @@ func (ctx *CodegenContext) AddRuntimeFunctions() {
 		abortEntryBlock.NewCall(exitFunc, constant.NewInt(types.I32, 1))
 		abortEntryBlock.NewRet(nil)
 	}
+
+	var divZeroMsgGlobal *ir.Global
+    for _, g := range ctx.Module.Globals {
+        if g.Name() == "div_zero_msg" {
+            divZeroMsgGlobal = g
+            break
+        }
+    }
+    if divZeroMsgGlobal == nil {
+        divZeroMsg := constant.NewCharArrayFromString("ERROR: Division by zero\n")
+        divZeroMsgGlobal = ctx.Module.NewGlobalDef("div_zero_msg", divZeroMsg)
+    }
+
 }
 
-func getBaseClassFields(className string) []types.Type {
-	switch className {
-	case "Int":
-		return []types.Type{types.I32} // value field
-	case "Bool":
-		return []types.Type{types.I1} // value field
-	case "String":
-		return []types.Type{types.I8Ptr} // string data pointer
-	case "IO", "Object":
-		return []types.Type{} // no additional fields
-	default:
-		return nil
-	}
-}
 
 // New helper functions
 func (ctx *CodegenContext) initializeBaseClassTypes() {
@@ -2060,14 +2147,169 @@ func (ctx *CodegenContext) boxBool(val value.Value) value.Value {
 }
 
 
-// unboxBool loads the i1 value stored in the Bool object.
-func (ctx *CodegenContext) unboxBool(boxed value.Value) value.Value {
-	boolType := ctx.LLVMClassTypes["Bool"]
-	fieldPtr := ctx.CurrentBlock.NewGetElementPtr(
-		boolType,
-		boxed,
-		constant.NewInt(types.I32, 0),
-		constant.NewInt(types.I32, 1),
-	)
-	return ctx.CurrentBlock.NewLoad(types.I1, fieldPtr)
+
+// getTypeOfValue determines the COOL type of a value
+func (ctx *CodegenContext) getTypeOfValue(val value.Value) string {
+    // We can use the pointer type to figure out the class type
+    ptrType, ok := val.Type().(*types.PointerType)
+    if !ok {
+        panic("Expected pointer type in getTypeOfValue")
+    }
+    
+    // Check if it's a pointer to a known class type
+    structType, ok := ptrType.ElemType.(*types.StructType)
+    if !ok {
+        panic("Expected struct type in getTypeOfValue")
+    }
+    
+    // Determine the type based on the struct name
+    structName := structType.Name()
+    if strings.Contains(structName, "Class.Int") {
+        return "Int"
+    } else if strings.Contains(structName, "Class.String") {
+        return "String"
+    } else if strings.Contains(structName, "Class.Bool") {
+        return "Bool"
+    } else {
+        // Default to the class name or Object
+        parts := strings.Split(structName, ".")
+        if len(parts) > 1 {
+            return parts[1]
+        }
+        return "Object"
+    }
+}
+
+// extractStringPtr gets the char* pointer from a String object
+func (ctx *CodegenContext) extractStringPtr(strObj value.Value) value.Value {
+    // Get the String class type
+    strType := ctx.LLVMClassTypes["String"]
+    
+    // Cast to the right pointer type if needed
+    var stringPtr value.Value = strObj
+    if ptr, ok := strObj.Type().(*types.PointerType); ok {
+        if ptr.ElemType != strType {
+            stringPtr = ctx.CurrentBlock.NewBitCast(strObj, types.NewPointer(strType))
+        }
+    }
+    
+    // Get the pointer to the char* field (index 1 in the String struct)
+    charPtrPtr := ctx.CurrentBlock.NewGetElementPtr(
+        strType,
+        stringPtr,
+        constant.NewInt(types.I32, 0),
+        constant.NewInt(types.I32, 1),
+    )
+    
+    // Load the char* pointer
+    charPtr := ctx.CurrentBlock.NewLoad(types.I8Ptr, charPtrPtr)
+    return charPtr
+}
+
+// unboxBool extracts the boolean value from a Bool object
+func (ctx *CodegenContext) unboxBool(boolObj value.Value) value.Value {
+    // Similar to unboxInt but for Bool
+    boolType := ctx.LLVMClassTypes["Bool"]
+    
+    // Cast to the right pointer type if needed
+    var boolPtr value.Value = boolObj
+    if ptr, ok := boolObj.Type().(*types.PointerType); ok {
+        if ptr.ElemType != boolType {
+            boolPtr = ctx.CurrentBlock.NewBitCast(boolObj, types.NewPointer(boolType))
+        }
+    }
+    
+    // Get the pointer to the boolean value field (index 1 in the Bool struct)
+    fieldPtr := ctx.CurrentBlock.NewGetElementPtr(
+        boolType,
+        boolPtr,
+        constant.NewInt(types.I32, 0),
+        constant.NewInt(types.I32, 1),
+    )
+    
+    // Load the boolean value
+    return ctx.CurrentBlock.NewLoad(types.I1, fieldPtr)
+}
+
+func (ctx *CodegenContext) GenArrayLiteral(expr *ast.ArrayLiteral) value.Value {
+    // Get the element type
+    elemTypeStr := expr.Type.ElementType.Value
+    
+    // All types in COOL are objects, so we need the corresponding class type
+    var elemType types.Type
+    if classType, exists := ctx.LLVMClassTypes[elemTypeStr]; exists {
+        elemType = classType
+    } else {
+        panic(fmt.Sprintf("Unknown type: %s", elemTypeStr))
+    }
+    
+    // All objects are pointers to their respective class structures
+    // So we'll store pointers in our array, not the objects themselves
+    ptrSize := 8  // Size of a pointer (8 bytes on 64-bit systems)
+    
+    // Generate code for size expression
+    sizeExpr := ctx.GenExpr(expr.Size)
+    size := ctx.unboxInt(sizeExpr)
+    
+    // Allocate Array object
+    arrayType := ctx.LLVMClassTypes["Array"]
+    arrayObj := ctx.CurrentBlock.NewCall(ctx.Module.LookupFunction("malloc"), 
+        constant.NewInt(types.I32, 16)) // Size of Array struct
+    arrayPtr := ctx.CurrentBlock.NewBitCast(arrayObj, types.NewPointer(arrayType))
+    
+    // Initialize Array object
+    ctx.CurrentBlock.NewCall(ctx.Constructors["Array"], arrayPtr)
+    
+    // Store size in the Array object
+    lengthPtr := ctx.CurrentBlock.NewGetElementPtr(arrayType, arrayPtr,
+        constant.NewInt(types.I32, 0), constant.NewInt(types.I32, 1))
+    ctx.CurrentBlock.NewStore(size, lengthPtr)
+    
+    // Calculate total size needed for pointers to elements
+    totalSizeVal := ctx.CurrentBlock.NewMul(size, constant.NewInt(types.I32, int64(ptrSize)))
+    
+    // Allocate memory for element pointers (not elements themselves)
+    elemMem := ctx.CurrentBlock.NewCall(ctx.Module.LookupFunction("malloc"), totalSizeVal)
+    
+    // Store elements pointer in Array object
+    elementsPtr := ctx.CurrentBlock.NewGetElementPtr(arrayType, arrayPtr,
+        constant.NewInt(types.I32, 0), constant.NewInt(types.I32, 2))
+    ctx.CurrentBlock.NewStore(elemMem, elementsPtr)
+    
+    // Initialize all elements to null (default value)
+    nullValue := constant.NewNull(types.I8Ptr)
+    
+    // Create a loop to initialize all elements to null
+    fn := ctx.CurrentBlock.Parent
+    condBlock := fn.NewBlock("array_init_cond")
+    bodyBlock := fn.NewBlock("array_init_body")
+    exitBlock := fn.NewBlock("array_init_exit")
+    
+    // Initialize loop counter
+    counterAlloca := ctx.CurrentBlock.NewAlloca(types.I32)
+    ctx.CurrentBlock.NewStore(constant.NewInt(types.I32, 0), counterAlloca)
+    ctx.CurrentBlock.NewBr(condBlock)
+    
+    // Condition block
+    ctx.CurrentBlock = condBlock
+    counter := ctx.CurrentBlock.NewLoad(types.I32, counterAlloca)
+    cond := ctx.CurrentBlock.NewICmp(enum.IPredSLT, counter, size)
+    ctx.CurrentBlock.NewCondBr(cond, bodyBlock, exitBlock)
+    
+    // Body block
+    ctx.CurrentBlock = bodyBlock
+    counter = ctx.CurrentBlock.NewLoad(types.I32, counterAlloca)
+    elemAddr := ctx.CurrentBlock.NewGetElementPtr(types.I8Ptr, 
+        ctx.CurrentBlock.NewBitCast(elemMem, types.NewPointer(types.I8Ptr)), counter)
+    ctx.CurrentBlock.NewStore(nullValue, elemAddr)
+    
+    // Increment counter
+    nextCounter := ctx.CurrentBlock.NewAdd(counter, constant.NewInt(types.I32, 1))
+    ctx.CurrentBlock.NewStore(nextCounter, counterAlloca)
+    ctx.CurrentBlock.NewBr(condBlock)
+    
+    // Exit block
+    ctx.CurrentBlock = exitBlock
+    
+    return arrayPtr
 }

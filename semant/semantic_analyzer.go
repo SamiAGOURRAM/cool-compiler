@@ -4,6 +4,7 @@ import (
 	"compilerProject/lexer"
 	"compilerProject/parser/ast"
 	"fmt"
+    "strings"
 )
 
 type SymbolTable struct {
@@ -470,8 +471,6 @@ func (sa *SemanticAnalyser) GetExpressionType(expression ast.Expression, st *Sym
 		return sa.getDynamicDispatchType(e, st)
 	case *ast.StaticDispatch:
 		return sa.getStaticDispatchType(e, st)
-	case *ast.NegationExpression:
-		return sa.getNegationType(e, st)
 	case *ast.ObjectIdentifier:
 		// Look up the variable in the symbol table
 		entry, exists := st.LookupObject(e.Value)
@@ -480,6 +479,40 @@ func (sa *SemanticAnalyser) GetExpressionType(expression ast.Expression, st *Sym
 			return "Error" // Use a placeholder type for undefined variables
 		}
 		return entry.Type
+    case *ast.ArrayLiteral:
+        // Verify the element type exists
+        elementType := e.Type.ElementType.Value
+        if !sa.isTypeValid(elementType) {
+            sa.errors = append(sa.errors, fmt.Sprintf("invalid element type %s for array", elementType))
+            return "Error"
+        }
+        
+        // Verify the size expression is an Int
+        sizeType := sa.GetExpressionType(e.Size, st)
+        if sizeType != "Int" {
+            sa.errors = append(sa.errors, fmt.Sprintf("array size must be an Int, got %s", sizeType))
+        }
+        
+        return fmt.Sprintf("Array[%s]", elementType)
+        
+    case *ast.ArrayAccess:
+        // Verify the array expression is an array type
+        arrayType := sa.GetExpressionType(e.Array, st)
+        if !sa.isArrayType(arrayType) {
+            sa.errors = append(sa.errors, fmt.Sprintf("cannot index non-array type %s", arrayType))
+            return "Object"
+        }
+        
+        // Verify the index expression is an Int
+        indexType := sa.GetExpressionType(e.Index, st)
+        if indexType != "Int" {
+            sa.errors = append(sa.errors, fmt.Sprintf("array index must be an Int, got %s", indexType))
+        }
+        
+        // Return the element type of the array
+        return sa.getArrayElementType(arrayType)
+    
+
 	default:
         sa.errors = append(sa.errors, fmt.Sprintf("Unknown expression type"))
 		return "Error"
@@ -597,14 +630,6 @@ func (sa *SemanticAnalyser) getDynamicDispatchType(dd *ast.DynamicDispatch, st *
 	return declaredReturnType
 }
 
-func (sa *SemanticAnalyser) getNegationType(ne *ast.NegationExpression, st *SymbolTable) string {
-	exprType := sa.GetExpressionType(ne.Expr, st)
-	if exprType != "Int" {
-		sa.errors = append(sa.errors, fmt.Sprintf("negation operator ~ applied to non-Int type %s", exprType))
-	}
-	return "Int"
-}
-
 // Updated existing handlers
 func (sa *SemanticAnalyser) getWhileExpressionType(wexpr *ast.WhileExpression, st *SymbolTable) string {
 	conditionType := sa.GetExpressionType(wexpr.Condition, st)
@@ -624,22 +649,68 @@ func (sa *SemanticAnalyser) getBlockExpressionType(bexpr *ast.Block, st *SymbolT
 }
 
 func (sa *SemanticAnalyser) GetAssignmentExpressionType(a *ast.AssignExpr, st *SymbolTable) string {
-	// Look up the variable in the object environment
-	entry, ok := st.LookupObject(a.Name.Value)
-	if !ok {
-		sa.errors = append(sa.errors, fmt.Sprintf("undefined variable %s in assignment", a.Name.Value))
-		return "Error" // Default fallback type
-	}
+    // Handle different types of assignment targets
+    if a.Name != nil {
+        // Case 1: Simple variable assignment
+        
+        // Look up the variable in the object environment
+        entry, ok := st.LookupObject(a.Name.Value)
+        if !ok {
+            sa.errors = append(sa.errors, fmt.Sprintf("undefined variable %s in assignment", a.Name.Value))
+            return "Error" // Default fallback type
+        }
 
-	// Get the type of the assigned expression
-	exprType := sa.GetExpressionType(a.Value, st)
+        // Get the type of the assigned expression
+        exprType := sa.GetExpressionType(a.Value, st)
 
-	// Check if the assigned type conforms to the variable's declared type
-	if !sa.isTypeConformant(exprType, entry.Type) {
-		sa.errors = append(sa.errors, fmt.Sprintf("cannot assign %s to variable %s of type %s", exprType, a.Name.Value, entry.Type))
-	}
+        // Check if the assigned type conforms to the variable's declared type
+        if !sa.isTypeConformant(exprType, entry.Type) {
+            sa.errors = append(sa.errors, fmt.Sprintf("cannot assign %s to variable %s of type %s", exprType, a.Name.Value, entry.Type))
+        }
 
-	return exprType
+        return exprType
+    } else if a.LeftExpr != nil {
+        // Case 2: Array element assignment
+        
+        // Check if the left expression is an array access
+        arrayAccess, ok := a.LeftExpr.(*ast.ArrayAccess)
+        if !ok {
+            sa.errors = append(sa.errors, "invalid array access in assignment")
+            return "Error"
+        }
+        
+        // Get the type of the array
+        arrayType := sa.GetExpressionType(arrayAccess.Array, st)
+        
+        // Check if it's actually an array type
+        if !strings.HasPrefix(arrayType, "Array[") {
+            sa.errors = append(sa.errors, fmt.Sprintf("cannot index non-array type: %s", arrayType))
+            return "Error"
+        }
+        
+        // Check if the index is an Int
+        indexType := sa.GetExpressionType(arrayAccess.Index, st)
+        if indexType != "Int" {
+            sa.errors = append(sa.errors, fmt.Sprintf("array index must be an Int, got: %s", indexType))
+        }
+        
+        // Get the element type from the array type
+        elementType := sa.getArrayElementType(arrayType)
+        
+        // Get the type of the value being assigned
+        valueType := sa.GetExpressionType(a.Value, st)
+        
+        // Check if the value type conforms to the array element type
+        if !sa.isTypeConformant(valueType, elementType) {
+            sa.errors = append(sa.errors, fmt.Sprintf("cannot assign value of type %s to array element of type %s", valueType, elementType))
+        }
+        
+        return elementType
+    } else {
+        // Case 3: Invalid assignment (neither variable nor array element)
+        sa.errors = append(sa.errors, "invalid assignment: missing target")
+        return "Error"
+    }
 }
 
 func (sa *SemanticAnalyser) GetBinaryExpressionType(be *ast.InfixExpression, st *SymbolTable) string {
@@ -681,38 +752,6 @@ func (sa *SemanticAnalyser) getIfExpressionType(ifexpr *ast.IfExpression, st *Sy
 	return constype
 }
 
-// Add this method to your SemanticAnalyser
-// func (sa *SemanticAnalyser) getMethodReturnType(classType string, methodName string) string {
-//     // Look up the class in global symbol table
-//     classEntry, exists := sa.globalSymbolTable.LookupObject(classType) // LookupObject for class
-//     if !exists {
-//         sa.errors = append(sa.errors, fmt.Sprintf("undefined class %s in method dispatch", classType))
-//         return "Error"
-//     }
-
-//     // Ensure the class entry has a valid scope
-//     if classEntry.Scope == nil {
-//         sa.errors = append(sa.errors, fmt.Sprintf("class %s has no associated scope", classType))
-//         return "Error"
-//     }
-
-//     // Look up the method in class scope
-//     methodEntry, exists := classEntry.Scope.LookupMethod(classType, methodName) // LookupMethod for method
-//     if !exists {
-//         sa.errors = append(sa.errors,
-//             fmt.Sprintf("undefined method %s in class %s", methodName, classType))
-//         return "Error"
-//     }
-
-//     // Verify it's actually a method
-//     if methodEntry.Signature == nil {
-//         sa.errors = append(sa.errors,
-//             fmt.Sprintf("%s is not a method in class %s", methodName, classType))
-//         return "Error"
-//     }
-
-//     return methodEntry.Signature.Return.Value
-// }
 
 func (sa *SemanticAnalyser) installBasicClasses() {
 	// Helper to create full class AST nodes with methods
@@ -933,7 +972,7 @@ func (sa *SemanticAnalyser) GetLetExpressionType(le *ast.LetExpression, st *Symb
 	for _, binding := range le.Bindings {
 		// Compute the effective declared type:
 		// if declared type is SELF_TYPE, use the current class type; otherwise, use the declared type.
-		declaredType := binding.Type.Value
+		declaredType := binding.Type.GetValue()
 		effectiveType := declaredType
 		if declaredType == "SELF_TYPE" {
 			// Assume st.CurrentClass holds the current class's name.
@@ -1063,4 +1102,44 @@ func (sa *SemanticAnalyser) getAncestors(typ string) []string {
 	return ancestors
 }
 
-// TODO : Implement Operational Semantics
+func (sa *SemanticAnalyser) isArrayType(typeName string) bool {
+    return strings.HasPrefix(typeName, "Array[") && strings.HasSuffix(typeName, "]")
+}
+
+
+
+
+// Extract the element type from an array type
+func (sa *SemanticAnalyser) getArrayElementType(arrayType string) string {
+    if !sa.isArrayType(arrayType) {
+        return ""
+    }
+    
+    // Extract element type from "Array[ElementType]"
+    return arrayType[6 : len(arrayType)-1]
+}
+
+// Check if a type or parametrized type is valid
+func (sa *SemanticAnalyser) isTypeValid(typeName string) bool {
+    // Check if it's an array type
+    if strings.HasPrefix(typeName, "Array[") && strings.HasSuffix(typeName, "]") {
+        // Extract the element type
+        elementType := typeName[6 : len(typeName)-1]
+        // Check if the element type is valid
+        return sa.isTypeValid(elementType)
+    }
+    
+    // Basic COOL types
+    if typeName == "Int" || typeName == "String" || typeName == "Bool" ||  typeName == "IO"  {
+        return true
+    }
+    
+    // Check if it's a user-defined class
+    // for _, class := range sa.classes {
+    //     if class.Name.Value == typeName {
+    //         return true
+    //     }
+    // }
+    
+    return false
+}

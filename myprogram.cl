@@ -1,20 +1,13 @@
 
-class B {
-
-    method_string() : String {
-        "sami";
-    };
-};
-
-class Main inherits B{
-    method_string () : String{
-        "not hello"
-    }; 
+class Main {
     io : IO <- new IO;
-    main() : Int {
-                {
-                    io.out_string(self.method_string());
-                0;
-                }
-    };
+    c : String <- "sami" ;
+    main () : Int {
+    {
+       if c = "sami" then io.out_int(1) else io.out_int(0) fi;
+        0
+    }
 };
+
+};
+

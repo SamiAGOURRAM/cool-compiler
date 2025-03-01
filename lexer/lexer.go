@@ -71,6 +71,7 @@ const (
 	AND	// &
 	OR
 	LBRACKET // [
+	RBRACKET // ]
 )
 
 func (tt TokenType) String() string {
@@ -123,6 +124,7 @@ func (tt TokenType) String() string {
 		"AND",        // 45
 		"OR",         // 46
 		"LBRACKET",   // 47
+		"RBRACKET",   // 48
     }[tt]
 }
 
@@ -308,6 +310,14 @@ func (l *Lexer) NextToken() Token {
 	case l.char == '}':
 		tok.Type = RBRACE
 		tok.Literal = "}"
+		l.readChar()
+	case l.char == '[':
+		tok.Type = LBRACKET
+		tok.Literal = "["
+		l.readChar()
+	case l.char == ']':
+		tok.Type = RBRACKET
+		tok.Literal = "]"
 		l.readChar()
 	case l.char == ';':
 		tok.Type = SEMI

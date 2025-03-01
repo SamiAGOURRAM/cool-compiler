@@ -2,6 +2,7 @@ package ast
 
 import (
 	"compilerProject/lexer"
+	"fmt"
 )
 
 // Node interface
@@ -19,6 +20,11 @@ type Statement interface {
 type Expression interface {
 	Node
 	expressionNode()
+}
+
+// define String method for ast expressions
+func String(e Expression) string {
+	return e.TokenLiteral()
 }
 
 // Feature interface
@@ -150,16 +156,36 @@ func (le *LetExpression) expressionNode()      {}
 type Binding struct {
 	Token lexer.Token
 	Name  *ObjectIdentifier
-	Type  *TypeIdentifier
+	Type  Type_
 	Init  Expression // Optional initialization
 }
 
 func (b *Binding) TokenLiteral() string { return b.Token.Literal }
+// Define a Type interface
+type Type_ interface {
+    Node
+    typeNode()
+	GetValue() string  // Add this method to the interface
+}
+// Implement the method for TypeIdentifier
+func (ti *TypeIdentifier) GetValue() string {
+    return ti.Value
+}
 
+// Implement the method for ArrayType
+func (at *ArrayType) GetValue() string {
+    return fmt.Sprintf("Array[%s]", at.ElementType.Value)
+}
+// Implement the Type interface for TypeIdentifier
+func (ti *TypeIdentifier) typeNode() {}
+
+// Implement the Type interface for ArrayType
+func (at *ArrayType) typeNode() {}
 type AssignExpr struct {
-	Token lexer.Token       // The '<-' token
-	Name  *ObjectIdentifier // The identifier being assigned to
-	Value Expression        // The expression being assigned
+    Token    lexer.Token
+    Name     *ObjectIdentifier   // Used for simple variable assignments (can be nil for array assignments)
+    LeftExpr Expression         // Used for array element assignments (can be nil for simple variable assignments)
+    Value    Expression
 }
 
 func (ae *AssignExpr) TokenLiteral() string { return ae.Token.Literal }
@@ -273,13 +299,43 @@ func (b *Block) expressionNode()      {}
 
 
 
-type NegationExpression struct {
-    Token lexer.Token // The '~' token
-    Expr  Expression
+
+
+
+// ArrayTypeNode represents an array type (e.g., "Array[Int]")
+type ArrayType struct {
+    Token      lexer.Token  // The "Array" token
+    ElementType *TypeIdentifier
 }
 
-func (ne *NegationExpression) expressionNode()      {}
-func (ne *NegationExpression) TokenLiteral() string { return ne.Token.Literal }
+func (at *ArrayType) TokenLiteral() string {
+    return at.Token.Literal
+}
+func (at *ArrayType) expressionNode() {}
 
 
 
+// ArrayLiteral represents an array literal expression (e.g., "new Array[Int](size)")
+type ArrayLiteral struct {
+    Token      lexer.Token   // The "new" token
+    Type       *ArrayType    // Array type
+    Size       Expression    // Size expression
+}
+
+func (al *ArrayLiteral) expressionNode() {}
+func (al *ArrayLiteral) TokenLiteral() string {
+    return al.Token.Literal
+}
+
+
+// ArrayAccess represents an array access expression (e.g., "arr[index]")
+type ArrayAccess struct {
+    Token      lexer.Token   // The array identifier token
+    Array      Expression    // The array expression
+    Index      Expression    // The index expression
+}
+
+func (aa *ArrayAccess) expressionNode() {}
+func (aa *ArrayAccess) TokenLiteral() string {
+    return aa.Token.Literal
+}

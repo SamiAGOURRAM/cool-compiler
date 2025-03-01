@@ -52,7 +52,6 @@ func New(l *lexer.Lexer) *Parser {
     p.registerPrefix(lexer.ISVOID, p.parseIsVoidExpression)
 	p.registerPrefix(lexer.SELF, p.parseSelfExpression) // Register parseSelfExpression for 'self'
 
-
 	p.registerPrefix(lexer.LPAREN, p.parseGroupedExpression)
     p.registerPrefix(lexer.NEG, p.parseNegationExpression)
     p.registerPrefix(lexer.NOT, p.parseNotExpression) // Register parseNegationExpression for NOT
@@ -70,6 +69,7 @@ func New(l *lexer.Lexer) *Parser {
 	 p.registerInfix(lexer.EQ, p.parseInfixExpression)
 	 p.registerInfix(lexer.AND, p.parseInfixExpression) // Register parseInfixExpression for AND
 	 p.registerInfix(lexer.OR, p.parseInfixExpression)  // Logical OR
+     p.registerInfix(lexer.LBRACKET, p.ParseArrayAccess)
 
 
 
@@ -339,7 +339,20 @@ func (p *Parser) parseAssignExpression(left ast.Expression) ast.Expression {
     fmt.Printf("Parsing assignment expression...\n")
     expr := &ast.AssignExpr{
         Token: p.curToken, // The '<-' token
-        Name:  left.(*ast.ObjectIdentifier), // LHS must be an ObjectIdentifier
+    }
+
+    // Check what kind of expression is on the left
+    switch leftExpr := left.(type) {
+    case *ast.ObjectIdentifier:
+        // Simple variable assignment
+        expr.Name = leftExpr
+    case *ast.ArrayAccess:
+        // Array element assignment
+        expr.LeftExpr = leftExpr
+    default:
+        // Invalid assignment target
+        p.errors = append(p.errors, fmt.Sprintf("invalid assignment target: %T", left))
+        return nil
     }
 
     // Parse the right-hand side (RHS)
@@ -561,27 +574,54 @@ func (p *Parser) parseCaseExpression() ast.Expression {
     return expr
 }
 
+// Update your existing parseNewExpression to handle array types
 func (p *Parser) parseNewExpression() ast.Expression {
     fmt.Printf("Parsing new expression...\n")
     expr := &ast.NewExpression{
         Token: p.curToken, // The 'new' token
     }
 
-    // Expect a TYPEID (e.g., "Int")
+    // Expect a TYPEID (e.g., "Int" or "Array")
     if !p.expectAndPeek(lexer.TYPEID) {
         fmt.Printf("Failed to find TYPEID after NEW. Current token: %+v, Peek token: %+v\n", p.curToken, p.peekToken)
         return nil
     }
     fmt.Printf("Found TYPEID after NEW: %s\n", p.curToken.Literal)
 
-    // Parse the type identifier
-    expr.Type = &ast.TypeIdentifier{
-        Token: p.curToken,
-        Value: p.curToken.Literal,
+    // Check if this is an array type (Array[ElementType])
+    if p.curToken.Literal == "Array" && p.peekTokenIs(lexer.LBRACKET) {
+        // This is an array creation
+        arrayLiteral := &ast.ArrayLiteral{Token: p.curToken}
+        
+        // Parse the array type
+        typeExpr := p.parseTypeIdentifier() // This should handle Array[ElementType]
+        arrayLiteral.Type = typeExpr.(*ast.ArrayType)
+        
+        // Expect opening parenthesis for size
+        if !p.expectAndPeek(lexer.LPAREN) {
+            return nil
+        }
+        
+        // Parse the size expression
+        p.nextToken()
+        arrayLiteral.Size = p.ParseExpression(LOWEST)
+        
+        // Expect closing parenthesis
+        if !p.expectAndPeek(lexer.RPAREN) {
+            return nil
+        }
+        
+        return arrayLiteral
+    } else {
+        // Regular new expression
+        expr.Type = &ast.TypeIdentifier{
+            Token: p.curToken,
+            Value: p.curToken.Literal,
+        }
+        return expr
     }
-
-    return expr
 }
+
 
 func (p *Parser) parseIsVoidExpression() ast.Expression {
     expr := &ast.IsVoidExpression{
@@ -624,16 +664,48 @@ func (p *Parser) parseLetExpression() ast.Expression {
         }
         fmt.Printf("Found COLON after binding name.\n")
 
-        // Parse the type (e.g., "Int")
+        // Parse the type (e.g., "Int" or "Array[Int]")
         if !p.expectAndPeek(lexer.TYPEID) {
             fmt.Printf("Failed to find TYPEID after COLON. Current token: %+v, Peek token: %+v\n", p.curToken, p.peekToken)
             return nil
         }
-        binding.Type = &ast.TypeIdentifier{
-            Token: p.curToken,
-            Value: p.curToken.Literal,
+        
+        // Check if this is a simple type or an array type
+        if p.curToken.Literal == "Array" && p.peekTokenIs(lexer.LBRACKET) {
+            // Parse array type
+            fmt.Printf("Parsing array type...\n")
+            arrayType := &ast.ArrayType{Token: p.curToken}
+            
+            // Move past the '['
+            p.nextToken()
+            
+            // Expect a TYPEID for the element type
+            if !p.expectAndPeek(lexer.TYPEID) {
+                fmt.Printf("Failed to find element type in array. Current token: %+v, Peek token: %+v\n", p.curToken, p.peekToken)
+                return nil
+            }
+            
+            arrayType.ElementType = &ast.TypeIdentifier{
+                Token: p.curToken,
+                Value: p.curToken.Literal,
+            }
+            
+            // Expect closing bracket
+            if !p.expectAndPeek(lexer.RBRACKET) {
+                fmt.Printf("Failed to find closing bracket after element type. Current token: %+v, Peek token: %+v\n", p.curToken, p.peekToken)
+                return nil
+            }
+            
+            binding.Type = arrayType
+            fmt.Printf("Parsed array binding type: Array[%s]\n", arrayType.ElementType.Value)
+        } else {
+            // Simple type
+            binding.Type = &ast.TypeIdentifier{
+                Token: p.curToken,
+                Value: p.curToken.Literal,
+            }
+            fmt.Printf("Parsed binding type: %s\n", binding.Type.GetValue())
         }
-        fmt.Printf("Parsed binding type: %s\n", binding.Type.Value)
 
         // Optional initialization (e.g., "<- 42")
         if p.peekTokenIs(lexer.ASSIGN) {
@@ -783,11 +855,43 @@ func (p *Parser) parseIdentifier() ast.Expression {
 
 
 func (p *Parser) parseTypeIdentifier() ast.Expression {
-	if !p.curTokenIs(lexer.TYPEID) {
-		p.currentError(lexer.TYPEID)
-		return nil
-	}
-	return &ast.TypeIdentifier{Token: p.curToken, Value: p.curToken.Literal}
+    if !p.curTokenIs(lexer.TYPEID) {
+        p.currentError(lexer.TYPEID)
+        return nil
+    }
+    
+    // Create the base type identifier
+    typeIdent := &ast.TypeIdentifier{Token: p.curToken, Value: p.curToken.Literal}
+    
+    // Check if this is an array type (Array[ElementType])
+    if typeIdent.Value == "Array" && p.peekTokenIs(lexer.LBRACKET) {
+        // Create an array type node
+        arrayType := &ast.ArrayType{Token: p.curToken}
+        
+        // Consume the '['
+        p.nextToken()
+        
+        // Parse the element type
+        p.nextToken()
+        if !p.curTokenIs(lexer.TYPEID) {
+            p.currentError(lexer.TYPEID)
+            return nil
+        }
+        
+        arrayType.ElementType = &ast.TypeIdentifier{
+            Token: p.curToken,
+            Value: p.curToken.Literal,
+        }
+        
+        // Expect a closing bracket
+        if !p.expectAndPeek(lexer.RBRACKET) {
+            return nil
+        }
+        
+        return arrayType
+    }
+    // Return the regular type identifier
+    return typeIdent
 }
 
 func (p *Parser) parseInfixExpression(left ast.Expression) ast.Expression {
@@ -991,6 +1095,11 @@ func (p *Parser) parseMethodDefinition() ast.Feature {
     if !p.expectAndPeek(lexer.TYPEID) {
         return nil
     }
+    // do not allow Array as Return type
+    if p.curToken.Literal == "Array" {
+        p.errors = append(p.errors, "Array is not allowed as return type")
+        return nil
+    }
     method.Return = &ast.TypeIdentifier{
         Token: p.curToken,
         Value: p.curToken.Literal,
@@ -1075,21 +1184,21 @@ const (
 )
 
 var precedences = map[lexer.TokenType]int{
-    lexer.EQ:     EQUALS,
-    lexer.LT:     LESSGREATER,
-    lexer.LE:     LESSGREATER,
-    lexer.PLUS:   SUM,
-    lexer.MINUS:  SUM,
-    lexer.TIMES:  PRODUCT,
-    lexer.DIVIDE: PRODUCT,
-    lexer.AND:    ANDOR,    // &
-    lexer.OR:     ANDOR,    // |
-    lexer.DOT:    DOT,      // .
-    lexer.AT:     AT,       // @ (Static dispatch)
-    lexer.LBRACKET: INDEX,  // [ (Array indexing)
-    lexer.LPAREN: CALL,     // (
-    lexer.ASSIGN: ASSIGN,   // <-
-    lexer.NEG:    PREFIX,   // Unary negation (~)
+    lexer.EQ:       EQUALS,
+    lexer.LT:       LESSGREATER,
+    lexer.LE:       LESSGREATER,
+    lexer.PLUS:     SUM,
+    lexer.MINUS:    SUM,
+    lexer.TIMES:    PRODUCT,
+    lexer.DIVIDE:   PRODUCT,
+    lexer.AND:      ANDOR,    // &
+    lexer.OR:       ANDOR,    // |
+    lexer.DOT:      DOT,      // .
+    lexer.AT:       AT,       // @ (Static dispatch)
+    lexer.LBRACKET: INDEX,    // [ (Array indexing)
+    lexer.LPAREN:   CALL,     // (
+    lexer.ASSIGN:   ASSIGN,   // <-
+    lexer.NEG:      PREFIX,   // Unary negation (~)
 }
 
 var PredefinedClasses = []*ast.Class{
@@ -1340,4 +1449,86 @@ var PredefinedClasses = []*ast.Class{
         },
         Features: []ast.Feature{}, // No methods
     },
+}
+
+
+// ParseArrayType parses an array type like "Array[Int]"
+func (p *Parser) ParseArrayType() *ast.ArrayType {
+    arrayType := &ast.ArrayType{Token: p.curToken}
+    
+    // Expect a left bracket after "Array"
+    if !p.expectAndPeek(lexer.LBRACKET) {
+        return nil
+    }
+    
+    // Parse the element type
+    p.nextToken()
+    if !p.curTokenIs(lexer.TYPEID) {
+        p.currentError(lexer.TYPEID)
+        return nil
+    }
+    
+    arrayType.ElementType = &ast.TypeIdentifier{
+        Token: p.curToken,
+        Value: p.curToken.Literal,
+    }
+    
+    // Expect a right bracket after the element type
+    if !p.expectAndPeek(lexer.RBRACKET) {
+        return nil
+    }
+    
+    return arrayType
+}
+
+
+// Parse array literal expressions
+func (p *Parser) ParseArrayLiteral() ast.Expression {
+    // "new" token already consumed
+    arrayLiteral := &ast.ArrayLiteral{Token: p.curToken}
+    
+    // Expect "Array" type identifier
+    if !p.expectAndPeek(lexer.TYPEID) || p.curToken.Literal != "Array" {
+        p.currentError(lexer.TYPEID)
+        return nil
+    }
+    
+    // Parse the array type
+    arrayLiteral.Type = p.ParseArrayType()
+    
+    // Expect an opening parenthesis
+    if !p.expectAndPeek(lexer.LPAREN) {
+        return nil
+    }
+    
+    // Parse the size expression
+    p.nextToken()
+    arrayLiteral.Size = p.ParseExpression(LOWEST)
+    
+    // Expect a closing parenthesis
+    if !p.expectAndPeek(lexer.RPAREN) {
+        return nil
+    }
+    
+    return arrayLiteral
+}
+
+func (p *Parser) ParseArrayAccess(array ast.Expression) ast.Expression {
+    accessExpr := &ast.ArrayAccess{
+        Token: p.curToken, // The '[' token
+        Array: array,
+    }
+    
+    // Move past the '['
+    p.nextToken()
+    
+    // Parse the index expression
+    accessExpr.Index = p.ParseExpression(LOWEST)
+    
+    // Expect a closing bracket
+    if !p.expectAndPeek(lexer.RBRACKET) {
+        return nil
+    }
+    
+    return accessExpr
 }
