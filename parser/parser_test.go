@@ -226,8 +226,8 @@ func TestParseAttribute(t *testing.T) {
 		}
 
 		// Validate Type
-		if attr.Type.Value != tt.expected.Type.Value {
-			t.Errorf("Attribute type is not %s. got=%s", tt.expected.Type.Value, attr.Type.Value)
+		if attr.Type.GetValue() != tt.expected.Type.GetValue() {
+			t.Errorf("Attribute type is not %s. got=%s", tt.expected.Type.GetValue(), attr.Type.GetValue())
 		}
 
 		// Validate Init
@@ -1300,8 +1300,8 @@ func TestParseExpression(t *testing.T) {
 			}
 
 			// Compare attribute type
-			if attrDef.Type.Value != expected.Type.Value {
-				t.Errorf("Attribute type mismatch. expected=%s, got=%s", expected.Type.Value, attrDef.Type.Value)
+			if attrDef.Type.GetValue() != expected.Type.GetValue() {
+				t.Errorf("Attribute type mismatch. expected=%s, got=%s", expected.Type.GetValue(), attrDef.Type.GetValue())
 			}
 
 			// Compare initializer (optional)
@@ -1544,8 +1544,8 @@ func validateAttribute(t *testing.T, expected *ast.Attribute, actual *ast.Attrib
 	}
 
 	// Compare attribute type
-	if actual.Type.Value != expected.Type.Value {
-		t.Errorf("Attribute type mismatch. expected=%s, got=%s", expected.Type.Value, actual.Type.Value)
+	if actual.Type.GetValue() != expected.Type.GetValue() {
+		t.Errorf("Attribute type mismatch. expected=%s, got=%s", expected.Type.GetValue(), actual.Type.GetValue())
 	}
 
 	// Compare initializer (optional)

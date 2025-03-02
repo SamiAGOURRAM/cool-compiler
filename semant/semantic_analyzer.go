@@ -246,6 +246,7 @@ func (sa *SemanticAnalyser) BuildClassHierarchy(prog *ast.Program) {
 	defined["Int"] = true
 	defined["String"] = true
 	defined["Bool"] = true
+    defined["Array"] = true
 
 	// Add user-defined classes.
 	for _, class := range prog.Classes {
@@ -295,6 +296,7 @@ func (sa *SemanticAnalyser) BuildClassHierarchy(prog *ast.Program) {
 	sa.classHierarchy["Int"] = "Object"
 	sa.classHierarchy["Bool"] = "Object"
 	sa.classHierarchy["IO"] = "Object"
+    sa.classHierarchy["Array"] = "Object"
 
 	// Check for circular inheritance.
 	for className := range sa.classHierarchy {
@@ -352,9 +354,9 @@ func (sa *SemanticAnalyser) typeCheckClass(cls *ast.Class, st *SymbolTable) {
 func (sa *SemanticAnalyser) typeCheckAttribute(attribute *ast.Attribute, st *SymbolTable) {
 	if attribute.Init != nil {
 		expressionType := sa.GetExpressionType(attribute.Init, st)
-		if !sa.isTypeConformant(expressionType, attribute.Type.Value) {
+		if !sa.isTypeConformant(expressionType, attribute.Type.GetValue()) {
 			sa.errors = append(sa.errors, fmt.Sprintf("attribute %s cannot be of type %s, expected %s",
-				attribute.Name.Value, expressionType, attribute.Type.Value))
+				attribute.Name.Value, expressionType, attribute.Type.GetValue()))
 		}
 	}
 }
@@ -788,6 +790,19 @@ func (sa *SemanticAnalyser) installBasicClasses() {
     stringClass := createBaseClass("String", "Object", nil)
     addPrimitiveAttribute(stringClass, "value", "_str")
 
+    // Create Array class with length method
+    arrayClass := createBaseClass("Array", "Object", []*ast.Method{
+        {
+            Name:     newObjectIdentifier("length"),
+            Formals:  []*ast.Formal{},
+            Return:   newTypeIdentifier("Int"),
+            BodyExpr: &ast.IntegerLiteral{Value: 0}, // Placeholder - actual implementation in LLVM
+        },
+    })
+    // Add Array attributes
+    addPrimitiveAttribute(arrayClass, "length", "_i32")
+    addPrimitiveAttribute(arrayClass, "data", "_ptr")
+
     // Create IO and Object without value attributes
     objectClass := createBaseClass("Object", "", nil)
 
@@ -816,44 +831,17 @@ func (sa *SemanticAnalyser) installBasicClasses() {
 		// },
 	})
 
-	//     {
-	//         Name:     newObjectIdentifier("length"),
-	//         Return:   newTypeIdentifier("Int"),
-	//         BodyExpr: &ast.IntegerLiteral{Value: 0},
-	//     },
-
-	// 	{
-	//         Name:     newObjectIdentifier("concat"),
-	// 		Formals: []*ast.Formal{{Name: newObjectIdentifier("s"), Type: newTypeIdentifier("String")}},
-
-	//         Return:   newTypeIdentifier("String"),
-	//         BodyExpr: &ast.StringLiteral{Value: ""},
-	//     },
-	// })
-	// 	{
-	//         Name:     newObjectIdentifier("substr"),
-	// 		Formals: []*ast.Formal{{Name: newObjectIdentifier("i"), Type: newTypeIdentifier("Int")},
-	// 		{Name: newObjectIdentifier("l"), Type: newTypeIdentifier("Int")},
-	// 	},
-
-	//         Return:   newTypeIdentifier("String"),
-	//         BodyExpr: &ast.StringLiteral{Value: ""},
-	//     },
-
-	// })
-
 	// Register all base classes
-	sa.addBaseClass(objectClass, "void") // Object default
-	sa.addBaseClass(ioClass, "void")     // IO default
-	sa.addBaseClass(intClass, "0")       // Int default
-	sa.addBaseClass(stringClass, `""`)   // String default
-	sa.addBaseClass(boolClass, "false")  // Bool default
+	sa.AddBaseClass(objectClass, "void") // Object default
+	sa.AddBaseClass(ioClass, "void")     // IO default
+	sa.AddBaseClass(intClass, "0")       // Int default
+	sa.AddBaseClass(stringClass, `""`)   // String default
+	sa.AddBaseClass(boolClass, "false")  // Bool default
+	sa.AddBaseClass(arrayClass, "void")  // Array default - typically an empty array
 
-	// Special case for primitive method bodies
-	// sa.addPrimitiveMethodImplementations()
 }
 
-func (sa *SemanticAnalyser) addBaseClass(class *ast.Class, defaultValue string) {
+func (sa *SemanticAnalyser) AddBaseClass(class *ast.Class, defaultValue string) {
 	// Determine the parent's name; default is "Object".
 	parentName := "Object"
 	if class.Parent != nil && class.Parent.Value != "" {
@@ -892,7 +880,7 @@ func (sa *SemanticAnalyser) addBaseClass(class *ast.Class, defaultValue string) 
             }
             
             // Add as object entry with proper type
-            entry.Scope.AddObject(f.Name.Value, f.Type.Value)
+            entry.Scope.AddObject(f.Name.Value, f.Type.GetValue())
         }
     }
 
@@ -936,7 +924,7 @@ func (sa *SemanticAnalyser) buildClassesSymboltables(program *ast.Program) {
 					sa.errors = append(sa.errors, fmt.Sprintf("attribute %s is already defined in class %s", f.Name.Value, cls.Name.Value))
 					continue
 				}
-				classScope.AddObject(f.Name.Value, f.Type.Value)
+				classScope.AddObject(f.Name.Value, f.Type.GetValue())
 			case *ast.Method:
 				classScope.AddMethod(f.Name.Value, f)
 			}

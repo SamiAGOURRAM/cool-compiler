@@ -88,7 +88,7 @@ func (c *Class) expressionNode()  { }
 type Attribute struct {
 	Token lexer.Token
 	Name  *ObjectIdentifier
-	Type  *TypeIdentifier
+	Type  Type_
 	Init  Expression // Optional initialization expression
 }
 

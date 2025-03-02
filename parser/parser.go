@@ -317,13 +317,51 @@ func (p *Parser) ParseAttribute() ast.Feature {
         p.currentError(lexer.TYPEID)
         return nil
     }
-    attr.Type = &ast.TypeIdentifier{Token: p.curToken, Value: p.curToken.Literal}
-    fmt.Printf("Parsed attribute type: %s\n", attr.Type.Value)
-
+    
+    var attrType ast.Type_  // Use the Type_ interface
+    
+    // Check if this is an array type (Array[ElementType])
+    if p.curToken.Literal == "Array" && p.peekTokenIs(lexer.LBRACKET) {
+        // This is an Array type
+        arrayType := &ast.ArrayType{Token: p.curToken}
+        
+        // Move past '['
+        p.nextToken()
+        
+        // Parse element type
+        p.nextToken()
+        if !p.curTokenIs(lexer.TYPEID) {
+            p.currentError(lexer.TYPEID)
+            return nil
+        }
+        
+        arrayType.ElementType = &ast.TypeIdentifier{
+            Token: p.curToken,
+            Value: p.curToken.Literal,
+        }
+        
+        // Expect closing bracket
+        if !p.expectAndPeek(lexer.RBRACKET) {
+            return nil
+        }
+        
+        attrType = arrayType
+        fmt.Printf("Parsed array type: Array[%s]\n", arrayType.ElementType.Value)
+    } else {
+        // This is a regular type
+        attrType = &ast.TypeIdentifier{
+            Token: p.curToken,
+            Value: p.curToken.Literal,
+        }
+        fmt.Printf("Parsed regular type: %s\n", attrType.GetValue())
+    }
+    
+    attr.Type = attrType
+    
     // Check for optional initialization expression (<- expr)
     if p.peekTokenIs(lexer.ASSIGN) {
         p.nextToken() // Consume '<-'
-		fmt.Printf("Found ASSIGN token. Parsing initialization expression... %+v\n", p.peekToken)
+        fmt.Printf("Found ASSIGN token. Parsing initialization expression... %+v\n", p.peekToken)
         p.nextToken()
         attr.Init = p.ParseExpression(LOWEST)
         fmt.Printf("Parsed initialization expression: %+v\n", attr.Init)
@@ -333,7 +371,6 @@ func (p *Parser) ParseAttribute() ast.Feature {
 
     return attr
 }
-
 
 func (p *Parser) parseAssignExpression(left ast.Expression) ast.Expression {
     fmt.Printf("Parsing assignment expression...\n")

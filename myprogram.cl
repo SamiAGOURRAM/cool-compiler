@@ -1,13 +1,12 @@
-
 class Main {
-    io : IO <- new IO;
-    c : String <- "sami" ;
-    main () : Int {
-    {
-       if c = "sami" then io.out_int(1) else io.out_int(0) fi;
+    io : IO <- new IO ; 
+    arr : Array[Int] <- new Array[Int](10);
+    main() : Int {
+        {
+        arr[0] <- 1;
+        arr[1] <- arr[0];
+        io.out_int(arr[1]);
         0
-    }
+			}
+		};
 };
-
-};
-
