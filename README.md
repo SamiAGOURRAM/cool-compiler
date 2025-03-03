@@ -11,7 +11,6 @@ The first phase constructs an Abstract Syntax Tree (AST) from COOL source code:
 
 - **Custom Lexer**: Tokenizes the source file according to COOL's lexical specifications, handling string literals, numeric constants, identifiers, and operators.
 - **Recursive Descent Parser**: Builds a structured AST from the token stream, capturing nested expressions, class definitions, and method declarations.
-- **Syntactic Sugar Handling**: Processes syntactic variants such as direct assignments (`x <- expr`) versus declarations with initialization (`x : Type <- expr`).
 
 ### 2. Semantic Analysis
 The second phase performs comprehensive static analysis to ensure type correctness:
