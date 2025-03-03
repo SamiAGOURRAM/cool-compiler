@@ -29,6 +29,7 @@ type CodegenContext struct {
 	MethodFuncs    map[string]*ir.Func // Map from method name to LLVM function
 	ClassVTables   map[string][]methodEntry
 	CurrentMethod  *ast.Method // Add this field
+	ifCounter 	int         // Add this field
 
 }
 
@@ -54,6 +55,7 @@ func NewCodegenContext(semantAnalyzer *semant.SemanticAnalyser) *CodegenContext 
 		Constructors:    make(map[string]*ir.Func),
 		MethodFuncs:     make(map[string]*ir.Func),
 		ClassVTables:    make(map[string][]methodEntry),
+		ifCounter: 0,
 	}
 
 	// Build LLVM types for all COOL classes.
@@ -1180,9 +1182,12 @@ func (ctx *CodegenContext) GenString(s string) value.Value {
 		constant.NewInt(types.I32, 1),
 	)
 
+	// Append a null terminator to the string.
+	sWithNull := s + "\x00"
+
 	// Create a global string constant for s.
 	globalName := fmt.Sprintf(".str.%d", len(ctx.Module.Globals))
-	globalStr := ctx.Module.NewGlobalDef(globalName, constant.NewCharArrayFromString(s))
+	globalStr := ctx.Module.NewGlobalDef(globalName, constant.NewCharArrayFromString(sWithNull))
 	strVal := ctx.CurrentBlock.NewBitCast(globalStr, types.I8Ptr)
 
 	// Store the string literal pointer into the data field.
@@ -1191,6 +1196,7 @@ func (ctx *CodegenContext) GenString(s string) value.Value {
 	// Return the boxed String (a pointer to the heap-allocated %Class.String object).
 	return objPtr
 }
+
 
 // GenProgram generates the LLVM IR for the entire COOL program.
 func (ctx *CodegenContext) GenProgram(prog *ast.Program) {
@@ -1673,27 +1679,30 @@ func (ctx *CodegenContext) GenIfExpression(ifExpr *ast.IfExpression) value.Value
 	// 2. Retrieve the current function from the current block.
 	fn := ctx.CurrentBlock.Parent
 
-	// 3. Create basic blocks for the then, else, and merge.
-	thenBlock := fn.NewBlock("if_then")
-	elseBlock := fn.NewBlock("if_else")
-	mergeBlock := fn.NewBlock("if_merge")
+	// 3. Create unique ID for this if-expression to avoid label conflicts
+	ifID := ctx.getNextIfID() // Add this helper method to your context
 
-	// 4. Emit a conditional branch using the unboxed condition.
+	// 4. Create basic blocks with unique names using the ID
+	thenBlock := fn.NewBlock(fmt.Sprintf("if_then_%d", ifID))
+	elseBlock := fn.NewBlock(fmt.Sprintf("if_else_%d", ifID))
+	mergeBlock := fn.NewBlock(fmt.Sprintf("if_merge_%d", ifID))
+
+	// 5. Emit a conditional branch using the unboxed condition.
 	ctx.CurrentBlock.NewCondBr(condVal, thenBlock, elseBlock)
 
-	// 5. Then branch.
+	// 6. Then branch.
 	ctx.CurrentBlock = thenBlock
 	thenVal := ctx.GenExpr(ifExpr.Consequence)
 	thenBlockFinal := ctx.CurrentBlock
 	thenBlockFinal.NewBr(mergeBlock)
 
-	// 6. Else branch.
+	// 7. Else branch.
 	ctx.CurrentBlock = elseBlock
 	elseVal := ctx.GenExpr(ifExpr.Alternative)
 	elseBlockFinal := ctx.CurrentBlock
 	elseBlockFinal.NewBr(mergeBlock)
 
-	// 7. Merge block.
+	// 8. Merge block.
 	ctx.CurrentBlock = mergeBlock
 	phi := mergeBlock.NewPhi(
 		&ir.Incoming{X: thenVal, Pred: thenBlockFinal},
@@ -1704,6 +1713,24 @@ func (ctx *CodegenContext) GenIfExpression(ifExpr *ast.IfExpression) value.Value
 	ctx.CurrentBlock = mergeBlock
 	return phi
 }
+
+// Add this method to your CodegenContext struct
+func (ctx *CodegenContext) getNextIfID() int {
+	// Initialize the counter if it doesn't exist
+	if ctx.ifCounter == 0 {
+		ctx.ifCounter = 1
+	} else {
+		ctx.ifCounter++
+	}
+	return ctx.ifCounter
+}
+
+// Make sure to add this field to your CodegenContext struct
+// 
+// type CodegenContext struct {
+//     // ... existing fields
+//     ifCounter int // Counter for generating unique if expression IDs
+// }
 
 func (ctx *CodegenContext) GenCaseExpression(caseExpr *ast.CaseExpression) value.Value {
 	// Evaluate the scrutinee.

@@ -661,8 +661,6 @@ func (p *Parser) parseLetExpression() ast.Expression {
             p.nextToken() // Consume '<-'
             p.nextToken()
             binding.Init = p.ParseExpression(LOWEST)
-        } else {
-            fmt.Printf("No initialization expression found.\n")
         }
 
         // Add the binding to the list
@@ -670,7 +668,6 @@ func (p *Parser) parseLetExpression() ast.Expression {
 
         // If there's another binding (comma-separated), continue
         if p.peekTokenIs(lexer.COMMA) {
-            fmt.Printf("Found COMMA. Parsing next binding...\n")
             p.nextToken() // Consume ','
             continue
         }
