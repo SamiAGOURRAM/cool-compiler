@@ -57,13 +57,4 @@ func main() {
 	fmt.Printf("LLVM IR generated in %s\n", outputFile)
 	fmt.Println("Now run: clang", outputFile, "-o program")
 
-	// Optionally, you can invoke clang to compile the LLVM IR to an executable.
-	// For example:
-	// cmd := exec.Command("clang", *outputFile, "-o", "program")
-	// cmd.Stdout = os.Stdout
-	// cmd.Stderr = os.Stderr
-	// if err := cmd.Run(); err != nil {
-	//     log.Fatalf("Error invoking clang: %v", err)
-	// }
-	// fmt.Println("Executable generated: program")
 }

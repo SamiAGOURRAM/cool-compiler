@@ -1,12 +1,11 @@
 class Main {
     io : IO <- new IO ; 
-    arr : Array[Int] <- new Array[Int](10);
+    str1 : String ;
+
     main() : Int {
         {
-        arr[0] <- 1;
-        arr[1] <- arr[0];
-        io.out_int(arr[1]);
-        0
+            io.out_string(str1);
+         0
 			}
 		};
 };
