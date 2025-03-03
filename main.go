@@ -55,6 +55,6 @@ func main() {
 	}
 
 	fmt.Printf("LLVM IR generated in %s\n", outputFile)
-	fmt.Println("Now run: clang", outputFile, "-o program")
+	fmt.Println("Now run: clang", outputFile, "-o program -fuse-ld=lld -target x86_64-pc-windows-gnu")
 
 }

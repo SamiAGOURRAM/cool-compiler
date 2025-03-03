@@ -1,21 +1,21 @@
 %Class.Array = type { i8*, i32, i8* }
+%Class.Object = type { i8* }
+%Class.IO = type { i8* }
 %Class.Int = type { i8*, i32 }
 %Class.String = type { i8*, i8* }
 %Class.Bool = type { i8*, i1 }
 %Class.Main = type { i8*, %Class.IO*, %Class.String* }
-%Class.Object = type { i8* }
-%Class.IO = type { i8* }
 
 @vtable_Array = constant [1 x i8*] [i8* bitcast (void (%Class.Object*)* @Object.abort to i8*)]
 @.str.printf_int = global [3 x i8] c"%d\0A"
 @abort_msg = global [23 x i8] c"ERROR: Program aborted\0A"
 @case_abort_msg = global [26 x i8] c"ERROR: Case match failed!\0A"
 @div_zero_msg = global [24 x i8] c"ERROR: Division by zero\0A"
+@vtable_String = global [3 x i8*] [i8* bitcast (void (%Class.Object*)* @Object.abort to i8*), i8* bitcast (%Class.String* (%Class.String*, %Class.String*)* @String.concat to i8*), i8* bitcast (%Class.Int* (%Class.String*)* @String.length to i8*)]
+@vtable_IO = global [3 x i8*] [i8* bitcast (void (%Class.Object*)* @Object.abort to i8*), i8* bitcast (%Class.IO* (%Class.IO*, %Class.Int*)* @IO.out_int to i8*), i8* bitcast (%Class.IO* (%Class.IO*, %Class.String*)* @IO.out_string to i8*)]
 @vtable_Object = global [1 x i8*] [i8* bitcast (void (%Class.Object*)* @Object.abort to i8*)]
 @vtable_Int = global [1 x i8*] [i8* bitcast (void (%Class.Object*)* @Object.abort to i8*)]
 @vtable_Bool = global [1 x i8*] [i8* bitcast (void (%Class.Object*)* @Object.abort to i8*)]
-@vtable_String = global [3 x i8*] [i8* bitcast (void (%Class.Object*)* @Object.abort to i8*), i8* bitcast (%Class.String* (%Class.String*, %Class.String*)* @String.concat to i8*), i8* bitcast (%Class.Int* (%Class.String*)* @String.length to i8*)]
-@vtable_IO = global [3 x i8*] [i8* bitcast (void (%Class.Object*)* @Object.abort to i8*), i8* bitcast (%Class.IO* (%Class.IO*, %Class.Int*)* @IO.out_int to i8*), i8* bitcast (%Class.IO* (%Class.IO*, %Class.String*)* @IO.out_string to i8*)]
 @vtable_Main = constant [2 x i8*] [i8* bitcast (void (%Class.Object*)* @Object.abort to i8*), i8* bitcast (%Class.Int* (%Class.Main*)* @Main.main to i8*)]
 @.str.11 = global [0 x i8] c""
 

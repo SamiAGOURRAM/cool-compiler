@@ -142,14 +142,12 @@ func (p *Parser) registerInfix(tokenType lexer.TokenType, fn infixParseFn) {
 
 func (p *Parser) ParseProgram() *ast.Program {
 
-    fmt.Printf("Parsing program...\n")
     program := &ast.Program{
         Token: p.curToken,
     }
 
     // Parse class definitions until EOF
     for !p.curTokenIs(lexer.EOF) {
-        fmt.Printf("Parsing next class...\n")
         class := p.parseClass()
         if class != nil {
             classDef, ok := class.(*ast.Class)
@@ -159,38 +157,14 @@ func (p *Parser) ParseProgram() *ast.Program {
                 return nil
             }
             program.Classes = append(program.Classes, classDef)
-            fmt.Printf("Parsed class: %s\n", classDef.Name.Value)
         } else {
-            fmt.Printf("Failed to parse class.\n")
             return nil
         }
 
-        // Move to the next token after the class definition
-        // if !p.expectAndPeek(lexer.CLASS) && !p.curTokenIs(lexer.EOF) {
-        //     p.nextToken()
-        // }
+
     }
 
-	// Merge predefined classes with user-defined classes
-    // mergedClasses := make(map[string]*ast.Class)
-    // for _, predefined := range PredefinedClasses {
-    //     mergedClasses[predefined.Name.Value] = predefined
-    // }
-    // for _, userClass := range program.Classes {
-    //     if _, exists := mergedClasses[userClass.Name.Value]; exists {
-	// 		p.errors = append(p.errors, fmt.Sprintf("Redefinition of predefined class: %s", userClass.Name.Value))
-    //         return nil
-    //     }
-    //     mergedClasses[userClass.Name.Value] = userClass
-    // }
 
-    // // Convert map back to slice
-    // program.Classes = []*ast.Class{}
-    // for _, class := range mergedClasses {
-    //     program.Classes = append(program.Classes, class)
-    // }
-
-    fmt.Printf("Parsed %d classes.\n", len(program.Classes))
     return program
 }
 
@@ -198,7 +172,6 @@ func (p *Parser) ParseProgram() *ast.Program {
 // ParseClass parses a class definition
 
 func (p *Parser) parseClass() ast.Expression {
-    fmt.Printf("Parsing class definition...\n")
     class := &ast.Class{
         Token: p.curToken,
     }
@@ -211,12 +184,10 @@ func (p *Parser) parseClass() ast.Expression {
         Token: p.curToken,
         Value: p.curToken.Literal,
     }
-    fmt.Printf("Parsed class name: %s\n", class.Name.Value)
 
     // Check for optional inheritance ('inherits')
     if p.peekTokenIs(lexer.INHERITS) {
         p.nextToken() // Consume 'inherits'
-        fmt.Printf("Found INHERITS.\n")
 
         // Parse the parent class name
         if !p.expectAndPeek(lexer.TYPEID) {
@@ -226,25 +197,21 @@ func (p *Parser) parseClass() ast.Expression {
             Token: p.curToken,
             Value: p.curToken.Literal,
         }
-        fmt.Printf("Parsed parent class: %s\n", class.Parent.Value)
     }
 
     // Expect '{' for the start of the feature list
     if !p.expectAndPeek(lexer.LBRACE) {
         return nil
     }
-    fmt.Printf("Found LBRACE.\n")
     p.nextToken()
 
     // Parse the feature list
     for {
         // Check if we’ve reached the end of the feature list
         if p.curTokenIs(lexer.RBRACE) {
-            fmt.Printf("Found RBRACE.\n")
             break
         }
 
-        fmt.Printf("Parsing feature...\n")
         feature := p.parseFeature()
         if feature != nil {
             featureNode, ok := feature.(ast.Feature)
@@ -265,27 +232,21 @@ func (p *Parser) parseClass() ast.Expression {
                 class.Features = append(class.Features, featureNode)
             }
 
-            fmt.Printf("Parsed feature: %T\n", featureNode)
         } else {
-            fmt.Printf("Failed to parse feature.\n")
             return nil
         }
 
         // Expect a semicolon after each feature
         if !p.expectAndPeek(lexer.SEMI) {
-            fmt.Printf("Error: Expected SEMICOLON, got %s\n", p.peekToken.Literal)
             return nil
         }
-        fmt.Printf("Found SEMICOLON.\n")
         p.nextToken() // Advance to the next token
     }
 
     // Expect a semicolon after the closing brace
     if !p.expectAndPeek(lexer.SEMI) {
-        fmt.Printf("Error: Expected SEMICOLON after class definition, got %s\n", p.peekToken.Literal)
         return nil
     }
-    fmt.Printf("Found SEMICOLON after class definition.\n")
     p.nextToken() // Advance to the next token
 
     return class
@@ -293,7 +254,6 @@ func (p *Parser) parseClass() ast.Expression {
 
 // ParseAttribute parses an attribute declaration
 func (p *Parser) ParseAttribute() ast.Feature {
-    fmt.Printf("Parsing attribute...\n")
     attr := &ast.Attribute{Token: p.curToken}
 
     // Parse the attribute name
@@ -302,14 +262,11 @@ func (p *Parser) ParseAttribute() ast.Feature {
         return nil
     }
     attr.Name = &ast.ObjectIdentifier{Token: p.curToken, Value: p.curToken.Literal}
-    fmt.Printf("Parsed attribute name: %s\n", attr.Name.Value)
 
     // Expect a colon after the name
     if !p.expectAndPeek(lexer.COLON) {
-        fmt.Printf("Failed to find COLON after attribute name. Current token: %+v, Peek token: %+v\n", p.curToken, p.peekToken)
         return nil
     }
-    fmt.Printf("Found COLON after attribute name.\n")
 
     // Parse the type identifier
     p.nextToken()
@@ -346,14 +303,12 @@ func (p *Parser) ParseAttribute() ast.Feature {
         }
         
         attrType = arrayType
-        fmt.Printf("Parsed array type: Array[%s]\n", arrayType.ElementType.Value)
     } else {
         // This is a regular type
         attrType = &ast.TypeIdentifier{
             Token: p.curToken,
             Value: p.curToken.Literal,
         }
-        fmt.Printf("Parsed regular type: %s\n", attrType.GetValue())
     }
     
     attr.Type = attrType
@@ -361,19 +316,14 @@ func (p *Parser) ParseAttribute() ast.Feature {
     // Check for optional initialization expression (<- expr)
     if p.peekTokenIs(lexer.ASSIGN) {
         p.nextToken() // Consume '<-'
-        fmt.Printf("Found ASSIGN token. Parsing initialization expression... %+v\n", p.peekToken)
         p.nextToken()
         attr.Init = p.ParseExpression(LOWEST)
-        fmt.Printf("Parsed initialization expression: %+v\n", attr.Init)
-    } else {
-        fmt.Printf("No initialization expression found.\n")
     }
 
     return attr
 }
 
 func (p *Parser) parseAssignExpression(left ast.Expression) ast.Expression {
-    fmt.Printf("Parsing assignment expression...\n")
     expr := &ast.AssignExpr{
         Token: p.curToken, // The '<-' token
     }
@@ -394,15 +344,12 @@ func (p *Parser) parseAssignExpression(left ast.Expression) ast.Expression {
 
     // Parse the right-hand side (RHS)
     p.nextToken()
-    fmt.Printf("Parsing RHS of assignment: %+v\n", p.curToken)
     expr.Value = p.ParseExpression(LOWEST)
 
-    fmt.Printf("Parsed assignment expression: %+v\n", expr)
     return expr
 }
 
 func (p *Parser) parseDynamicDispatch(left ast.Expression) ast.Expression {
-    fmt.Printf("Parsing dynamic dispatch expression...\n")
     expr := &ast.DynamicDispatch{
         Token:    p.curToken, // The '.' token
         Receiver: left,
@@ -410,7 +357,6 @@ func (p *Parser) parseDynamicDispatch(left ast.Expression) ast.Expression {
 
     // Parse the method name
     p.nextToken()
-    fmt.Printf("Parsing method name: %+v\n", p.curToken)
     expr.Method = &ast.ObjectIdentifier{
         Token: p.curToken,
         Value: p.curToken.Literal,
@@ -418,15 +364,11 @@ func (p *Parser) parseDynamicDispatch(left ast.Expression) ast.Expression {
 
     // Expect '(' to start the arguments list
     if !p.expectAndPeek(lexer.LPAREN) {
-        fmt.Printf("Failed to find LPAREN after method name. Current token: %+v, Peek token: %+v\n", p.curToken, p.peekToken)
         return nil
     }
-    fmt.Printf("Found LPAREN after method name.\n")
 
     // Parse the arguments
-    fmt.Printf("Parsing arguments...\n")
     expr.Arguments = p.parseExpressionList(lexer.RPAREN)
-    fmt.Printf("Parsed arguments: %+v\n", expr.Arguments)
 
     return expr
 }
@@ -460,34 +402,27 @@ func (p *Parser) parseExpressionList(end lexer.TokenType) []ast.Expression {
 }
 
 func (p *Parser) parseWhileExpression() ast.Expression {
-    fmt.Printf("Parsing while expression...\n")
     expr := &ast.WhileExpression{
         Token: p.curToken, // The 'while' token
     }
 
     // Parse the condition
     p.nextToken()
-    fmt.Printf("Parsing while condition: %+v\n", p.curToken)
     expr.Condition = p.ParseExpression(LOWEST)
 
     // Expect 'loop'
     if !p.expectAndPeek(lexer.LOOP) {
-        fmt.Printf("Failed to find LOOP after condition. Current token: %+v, Peek token: %+v\n", p.curToken, p.peekToken)
         return nil
     }
-    fmt.Printf("Found LOOP after condition.\n")
 
     // Parse the body
     p.nextToken()
-    fmt.Printf("Parsing while body: %+v\n", p.curToken)
     expr.Body = p.ParseExpression(LOWEST)
 
     // Expect 'pool'
     if !p.expectAndPeek(lexer.POOL) {
-        fmt.Printf("Failed to find POOL after body. Current token: %+v, Peek token: %+v\n", p.curToken, p.peekToken)
         return nil
     }
-    fmt.Printf("Found POOL after body.\n")
 
     return expr
 }
@@ -502,7 +437,6 @@ func (p *Parser) parseBlock() ast.Expression {
 
     // Parse expressions until we encounter '}'
     for !p.curTokenIs(lexer.RBRACE) && !p.curTokenIs(lexer.EOF) {
-        fmt.Printf("Parsing expression in block: %+v\n", p.curToken)
         expr := p.ParseExpression(LOWEST)
         if expr != nil {
             block.Expressions = append(block.Expressions, expr)
@@ -544,7 +478,6 @@ func (p *Parser) parseCaseExpression() ast.Expression {
 
     // Expect 'of'
     if !p.expectAndPeek(lexer.OF) {
-        fmt.Printf("Failed to find OF after case expression. Current token: %+v, Peek token: %+v\n", p.curToken, p.peekToken)
         return nil
     }
 
@@ -555,7 +488,6 @@ func (p *Parser) parseCaseExpression() ast.Expression {
         // Parse the variable name (e.g., "y")
         p.nextToken()
         if !p.curTokenIs(lexer.OBJECTID) {
-            fmt.Printf("Expected OBJECTID in case branch. Current token: %+v\n", p.curToken)
             return nil
         }
         branch.Name = &ast.ObjectIdentifier{
@@ -565,13 +497,11 @@ func (p *Parser) parseCaseExpression() ast.Expression {
 
         // Expect ':'
         if !p.expectAndPeek(lexer.COLON) {
-            fmt.Printf("Failed to find COLON after case branch name. Current token: %+v, Peek token: %+v\n", p.curToken, p.peekToken)
             return nil
         }
 
         // Parse the type (e.g., "Int")
         if !p.expectAndPeek(lexer.TYPEID) {
-            fmt.Printf("Failed to find TYPEID after COLON. Current token: %+v, Peek token: %+v\n", p.curToken, p.peekToken)
             return nil
         }
         branch.Type = &ast.TypeIdentifier{
@@ -581,7 +511,6 @@ func (p *Parser) parseCaseExpression() ast.Expression {
 
         // Expect '=>'
         if !p.expectAndPeek(lexer.DARROW) {
-            fmt.Printf("Failed to find DARROW after case branch type. Current token: %+v, Peek token: %+v\n", p.curToken, p.peekToken)
             return nil
         }
 
@@ -604,7 +533,6 @@ func (p *Parser) parseCaseExpression() ast.Expression {
 
     // Expect 'esac'
     if !p.expectAndPeek(lexer.ESAC) {
-        fmt.Printf("Failed to find ESAC at the end of case expression. Current token: %+v, Peek token: %+v\n", p.curToken, p.peekToken)
         return nil
     }
 
@@ -613,17 +541,14 @@ func (p *Parser) parseCaseExpression() ast.Expression {
 
 // Update your existing parseNewExpression to handle array types
 func (p *Parser) parseNewExpression() ast.Expression {
-    fmt.Printf("Parsing new expression...\n")
     expr := &ast.NewExpression{
         Token: p.curToken, // The 'new' token
     }
 
     // Expect a TYPEID (e.g., "Int" or "Array")
     if !p.expectAndPeek(lexer.TYPEID) {
-        fmt.Printf("Failed to find TYPEID after NEW. Current token: %+v, Peek token: %+v\n", p.curToken, p.peekToken)
         return nil
     }
-    fmt.Printf("Found TYPEID after NEW: %s\n", p.curToken.Literal)
 
     // Check if this is an array type (Array[ElementType])
     if p.curToken.Literal == "Array" && p.peekTokenIs(lexer.LBRACKET) {
@@ -667,50 +592,41 @@ func (p *Parser) parseIsVoidExpression() ast.Expression {
 
     // Parse the expression after 'isvoid'
     p.nextToken()
-    fmt.Printf("Parsing expression after ISVOID...\n")
     expr.Expr = p.ParseExpression(LOWEST)
 
     return expr
 }
 func (p *Parser) parseLetExpression() ast.Expression {
-    fmt.Printf("Parsing let expression...\n")
     expr := &ast.LetExpression{
         Token: p.curToken, // The 'let' token
     }
 
     // Parse bindings (e.g., "x : Int")
     for {
-        fmt.Printf("Parsing binding...\n")
         binding := &ast.Binding{}
 
         // Parse the variable name (e.g., "x")
         if !p.expectAndPeek(lexer.OBJECTID) {
-            fmt.Printf("Failed to find OBJECTID in binding. Current token: %+v, Peek token: %+v\n", p.curToken, p.peekToken)
             return nil
         }
         binding.Name = &ast.ObjectIdentifier{
             Token: p.curToken,
             Value: p.curToken.Literal,
         }
-        fmt.Printf("Parsed binding name: %s\n", binding.Name.Value)
 
         // Expect ':'
         if !p.expectAndPeek(lexer.COLON) {
-            fmt.Printf("Failed to find COLON after binding name. Current token: %+v, Peek token: %+v\n", p.curToken, p.peekToken)
             return nil
         }
-        fmt.Printf("Found COLON after binding name.\n")
 
         // Parse the type (e.g., "Int" or "Array[Int]")
         if !p.expectAndPeek(lexer.TYPEID) {
-            fmt.Printf("Failed to find TYPEID after COLON. Current token: %+v, Peek token: %+v\n", p.curToken, p.peekToken)
             return nil
         }
         
         // Check if this is a simple type or an array type
         if p.curToken.Literal == "Array" && p.peekTokenIs(lexer.LBRACKET) {
             // Parse array type
-            fmt.Printf("Parsing array type...\n")
             arrayType := &ast.ArrayType{Token: p.curToken}
             
             // Move past the '['
@@ -718,7 +634,6 @@ func (p *Parser) parseLetExpression() ast.Expression {
             
             // Expect a TYPEID for the element type
             if !p.expectAndPeek(lexer.TYPEID) {
-                fmt.Printf("Failed to find element type in array. Current token: %+v, Peek token: %+v\n", p.curToken, p.peekToken)
                 return nil
             }
             
@@ -729,28 +644,23 @@ func (p *Parser) parseLetExpression() ast.Expression {
             
             // Expect closing bracket
             if !p.expectAndPeek(lexer.RBRACKET) {
-                fmt.Printf("Failed to find closing bracket after element type. Current token: %+v, Peek token: %+v\n", p.curToken, p.peekToken)
                 return nil
             }
             
             binding.Type = arrayType
-            fmt.Printf("Parsed array binding type: Array[%s]\n", arrayType.ElementType.Value)
         } else {
             // Simple type
             binding.Type = &ast.TypeIdentifier{
                 Token: p.curToken,
                 Value: p.curToken.Literal,
             }
-            fmt.Printf("Parsed binding type: %s\n", binding.Type.GetValue())
         }
 
         // Optional initialization (e.g., "<- 42")
         if p.peekTokenIs(lexer.ASSIGN) {
-            fmt.Printf("Found ASSIGN token. Parsing initialization expression...\n")
             p.nextToken() // Consume '<-'
             p.nextToken()
             binding.Init = p.ParseExpression(LOWEST)
-            fmt.Printf("Parsed initialization expression: %+v\n", binding.Init)
         } else {
             fmt.Printf("No initialization expression found.\n")
         }
@@ -770,16 +680,12 @@ func (p *Parser) parseLetExpression() ast.Expression {
 
     // Expect 'in'
     if !p.expectAndPeek(lexer.IN) {
-        fmt.Printf("Failed to find IN after bindings. Current token: %+v, Peek token: %+v\n", p.curToken, p.peekToken)
         return nil
     }
-    fmt.Printf("Found IN after bindings.\n")
 
     // Parse the 'in' expression (e.g., "y")
     p.nextToken()
-    fmt.Printf("Parsing 'in' expression...\n")
     expr.In = p.ParseExpression(LOWEST)
-    fmt.Printf("Parsed 'in' expression: %+v\n", expr.In)
 
     return expr
 }
@@ -946,21 +852,17 @@ func (p *Parser) parseInfixExpression(left ast.Expression) ast.Expression {
 }
 
 func (p *Parser) parseGroupedExpression() ast.Expression {
-    fmt.Printf("Parsing grouped expression...\n")
 
     // Consume the opening '('
     p.nextToken()
 
     // Parse the expression inside the parentheses
     expr := p.ParseExpression(LOWEST)
-    fmt.Printf("Parsed expression inside parentheses: %+v\n", expr)
 
     // Expect the closing ')'
     if !p.expectAndPeek(lexer.RPAREN) {
-        fmt.Printf("Failed to find RPAREN after grouped expression. Current token: %+v, Peek token: %+v\n", p.curToken, p.peekToken)
         return nil
     }
-    fmt.Printf("Found RPAREN after grouped expression.\n")
 
     return expr
 }
@@ -973,7 +875,6 @@ func (p *Parser) parseSelfExpression() ast.Expression {
 }
 
 func (p *Parser) parseNegationExpression() ast.Expression {
-    fmt.Printf("Parsing negation expression...\n")
     expr := &ast.UnaryExpression{
         Token: p.curToken, // The '~' token
         Operator: p.curToken.Literal,
@@ -981,14 +882,12 @@ func (p *Parser) parseNegationExpression() ast.Expression {
 
     // Parse the expression after '~'
     p.nextToken()
-    fmt.Printf("Parsing expression after NEG...\n")
     expr.Expr = p.ParseExpression(PREFIX)
 
     return expr
 }
 
 func (p *Parser) parseNotExpression() ast.Expression {
-    fmt.Printf("Parsing negation expression...\n")
     expr := &ast.UnaryExpression{
         Token: p.curToken, // The 'not' token
         Operator: p.curToken.Literal,
@@ -996,13 +895,11 @@ func (p *Parser) parseNotExpression() ast.Expression {
 
     // Parse the expression after '~'
     p.nextToken()
-    fmt.Printf("Parsing expression after NEG...\n")
     expr.Expr = p.ParseExpression(PREFIX)
 
     return expr
 }
 func (p *Parser) parseStaticDispatch(receiver ast.Expression) ast.Expression {
-    fmt.Printf("Parsing static dispatch...\n")
     expr := &ast.StaticDispatch{
         Token:    p.curToken, // The '@' token
         Receiver: receiver,
@@ -1010,11 +907,9 @@ func (p *Parser) parseStaticDispatch(receiver ast.Expression) ast.Expression {
 
     // Parse the explicitly specified type after '@'
     if !p.expectAndPeek(lexer.TYPEID) {
-        fmt.Printf("Failed to find TYPEID after '@'. Current token: %+v, Peek token: %+v\n", p.curToken, p.peekToken)
         p.currentError(lexer.TYPEID)
         return nil
     }
-    fmt.Printf("Parsed TYPEID: %s\n", p.curToken.Literal)
     expr.Type = &ast.TypeIdentifier{
         Token: p.curToken,
         Value: p.curToken.Literal,
@@ -1022,19 +917,15 @@ func (p *Parser) parseStaticDispatch(receiver ast.Expression) ast.Expression {
 
     // Expect a DOT before the method name
     if !p.expectAndPeek(lexer.DOT) {
-        fmt.Printf("Failed to find DOT after TYPEID. Current token: %+v, Peek token: %+v\n", p.curToken, p.peekToken)
         p.currentError(lexer.DOT)
         return nil
     }
-    fmt.Printf("Found DOT after TYPEID.\n")
 
     // Parse the method name
     if !p.expectAndPeek(lexer.OBJECTID) {
-        fmt.Printf("Failed to find OBJECTID after DOT. Current token: %+v, Peek token: %+v\n", p.curToken, p.peekToken)
         p.currentError(lexer.OBJECTID)
         return nil
     }
-    fmt.Printf("Parsed METHOD: %s\n", p.curToken.Literal)
     expr.Method = &ast.ObjectIdentifier{
         Token: p.curToken,
         Value: p.curToken.Literal,
@@ -1042,18 +933,15 @@ func (p *Parser) parseStaticDispatch(receiver ast.Expression) ast.Expression {
 
     // Parse the argument list
     if !p.expectAndPeek(lexer.LPAREN) {
-        fmt.Printf("Failed to find LPAREN after METHOD. Current token: %+v, Peek token: %+v\n", p.curToken, p.peekToken)
         p.currentError(lexer.LPAREN)
         return nil
     }
-    fmt.Printf("Parsing argument list...\n")
     expr.Arguments = p.parseExpressionList(lexer.RPAREN)
 
     return expr
 }
 
 func (p *Parser) parseMethodDefinition() ast.Feature {
-    fmt.Printf("Parsing method definition...\n")
     method := &ast.Method{
     }
 
@@ -1062,23 +950,19 @@ func (p *Parser) parseMethodDefinition() ast.Feature {
         Token: p.curToken,
         Value: p.curToken.Literal,
     }
-    fmt.Printf("Parsed method name: %s\n", method.Name.Value)
 
     // Expect '(' for the start of the formal parameter list
     if !p.expectAndPeek(lexer.LPAREN) {
         return nil
     }
-    fmt.Printf("Found LPAREN.\n")
 
     // Parse the formal parameters
     for {
         if p.peekTokenIs(lexer.RPAREN) {
             p.nextToken() // Consume ')'
-            fmt.Printf("Found RPAREN.\n")
             break
         }
 
-        fmt.Printf("Parsing formal parameter...\n")
         param := &ast.Formal{
             Token: p.peekToken,
         }
@@ -1091,13 +975,11 @@ func (p *Parser) parseMethodDefinition() ast.Feature {
             Token: p.curToken,
             Value: p.curToken.Literal,
         }
-        fmt.Printf("Parsed parameter name: %s\n", param.Name.Value)
 
         // Expect a colon after the identifier
         if !p.expectAndPeek(lexer.COLON) {
             return nil
         }
-        fmt.Printf("Found COLON.\n")
 
         // Parse the parameter type
         if !p.expectAndPeek(lexer.TYPEID) {
@@ -1107,7 +989,6 @@ func (p *Parser) parseMethodDefinition() ast.Feature {
             Token: p.curToken,
             Value: p.curToken.Literal,
         }
-        fmt.Printf("Parsed parameter type: %s\n", param.Type.Value)
 
         // Add the parameter to the list
         method.Formals = append(method.Formals, param)
@@ -1115,7 +996,6 @@ func (p *Parser) parseMethodDefinition() ast.Feature {
         // Check if there are more parameters or if we’ve reached the ')'
         if p.peekTokenIs(lexer.COMMA) {
             p.nextToken() // Consume the comma
-            fmt.Printf("Found COMMA.\n")
         } else if !p.peekTokenIs(lexer.RPAREN) {
             p.currentError(lexer.RPAREN)
             return nil
@@ -1126,7 +1006,6 @@ func (p *Parser) parseMethodDefinition() ast.Feature {
     if !p.expectAndPeek(lexer.COLON) {
         return nil
     }
-    fmt.Printf("Found COLON for return type.\n")
 
     // Parse the return type
     if !p.expectAndPeek(lexer.TYPEID) {
@@ -1141,17 +1020,14 @@ func (p *Parser) parseMethodDefinition() ast.Feature {
         Token: p.curToken,
         Value: p.curToken.Literal,
     }
-    fmt.Printf("Parsed return type: %s\n", method.Return.Value)
 
     // Expect '{' for the start of the method body
     if !p.expectAndPeek(lexer.LBRACE) {
         return nil
     }
-    fmt.Printf("Found LBRACE.\n")
 
     // Parse the method body
     p.nextToken()
-    fmt.Printf("Parsing method body...\n")
     method.BodyExpr = p.ParseExpression(LOWEST)
 
     if p.peekTokenIs(lexer.SEMI) {
@@ -1162,7 +1038,6 @@ func (p *Parser) parseMethodDefinition() ast.Feature {
     if !p.expectAndPeek(lexer.RBRACE) {
         return nil
     }
-    fmt.Printf("Found RBRACE.\n")
 
     return method
 }
