@@ -1,19 +1,20 @@
 package main
 
 import (
-	"fmt"
-	"io/ioutil"
-	"log"
-	"strings"
 	"compilerProject/codegen"
 	"compilerProject/lexer"
 	"compilerProject/parser"
 	"compilerProject/semant"
+	"fmt"
+	"io/ioutil"
+	"log"
+	"strings"
 )
 
 func main() {
 	// Define command-line flags.
 	// Hard-coded input and output.
+	// TODO: You can get this as a flag instead.
 	inputFile := "myprogram.cl"
 	outputFile := "myprogram.ll"
 
@@ -55,6 +56,8 @@ func main() {
 	}
 
 	fmt.Printf("LLVM IR generated in %s\n", outputFile)
+	// TODO: You can run this yoursef after checking for the platform.
+	// You can check if you're running on windows or not.
 	fmt.Println("Now run: clang", outputFile, "-o program -fuse-ld=lld -target x86_64-pc-windows-gnu")
 
 }

@@ -1,21 +1,21 @@
 %Class.Array = type { i8*, i32, i8* }
-%Class.Object = type { i8* }
-%Class.IO = type { i8* }
-%Class.Int = type { i8*, i32 }
 %Class.String = type { i8*, i8* }
 %Class.Bool = type { i8*, i1 }
 %Class.Main = type { i8*, %Class.IO*, %Class.Array* }
+%Class.Object = type { i8* }
+%Class.IO = type { i8* }
+%Class.Int = type { i8*, i32 }
 
 @vtable_Array = constant [1 x i8*] [i8* bitcast (void (%Class.Object*)* @Object.abort to i8*)]
 @.str.printf_int = global [3 x i8] c"%d\0A"
 @abort_msg = global [23 x i8] c"ERROR: Program aborted\0A"
 @case_abort_msg = global [26 x i8] c"ERROR: Case match failed!\0A"
 @div_zero_msg = global [24 x i8] c"ERROR: Division by zero\0A"
-@vtable_String = global [3 x i8*] [i8* bitcast (void (%Class.Object*)* @Object.abort to i8*), i8* bitcast (%Class.String* (%Class.String*, %Class.String*)* @String.concat to i8*), i8* bitcast (%Class.Int* (%Class.String*)* @String.length to i8*)]
-@vtable_IO = global [3 x i8*] [i8* bitcast (void (%Class.Object*)* @Object.abort to i8*), i8* bitcast (%Class.IO* (%Class.IO*, %Class.Int*)* @IO.out_int to i8*), i8* bitcast (%Class.IO* (%Class.IO*, %Class.String*)* @IO.out_string to i8*)]
 @vtable_Object = global [1 x i8*] [i8* bitcast (void (%Class.Object*)* @Object.abort to i8*)]
 @vtable_Int = global [1 x i8*] [i8* bitcast (void (%Class.Object*)* @Object.abort to i8*)]
 @vtable_Bool = global [1 x i8*] [i8* bitcast (void (%Class.Object*)* @Object.abort to i8*)]
+@vtable_String = global [3 x i8*] [i8* bitcast (void (%Class.Object*)* @Object.abort to i8*), i8* bitcast (%Class.String* (%Class.String*, %Class.String*)* @String.concat to i8*), i8* bitcast (%Class.Int* (%Class.String*)* @String.length to i8*)]
+@vtable_IO = global [3 x i8*] [i8* bitcast (void (%Class.Object*)* @Object.abort to i8*), i8* bitcast (%Class.IO* (%Class.IO*, %Class.Int*)* @IO.out_int to i8*), i8* bitcast (%Class.IO* (%Class.IO*, %Class.String*)* @IO.out_string to i8*)]
 @vtable_Main = constant [2 x i8*] [i8* bitcast (void (%Class.Object*)* @Object.abort to i8*), i8* bitcast (%Class.Int* (%Class.Main*)* @Main.main to i8*)]
 @array_bounds_error = global [33 x i8] c"ERROR: Array index out of bounds\0A"
 @.str.12 = global [17 x i8] c"First element : \00"
@@ -197,9 +197,9 @@ entry:
 	%15 = icmp slt i32 %8, 0
 	%16 = icmp sge i32 %8, %14
 	%17 = or i1 %15, %16
-	br i1 %17, label %array_assign_error_0x10920f0, label %array_assign_ok_0x10920f0
+	br i1 %17, label %array_assign_error_0x140000ba140, label %array_assign_ok_0x140000ba140
 
-array_assign_ok_0x10920f0:
+array_assign_ok_0x140000ba140:
 	%18 = getelementptr %Class.Array, %Class.Array* %2, i32 0, i32 2
 	%19 = load i8*, i8** %18
 	%20 = bitcast i8* %19 to i8**
@@ -224,15 +224,15 @@ array_assign_ok_0x10920f0:
 	%36 = icmp slt i32 %29, 0
 	%37 = icmp sge i32 %29, %35
 	%38 = or i1 %36, %37
-	br i1 %38, label %array_assign_error_0x1092150, label %array_assign_ok_0x1092150
+	br i1 %38, label %array_assign_error_0x140000ba1e0, label %array_assign_ok_0x140000ba1e0
 
-array_assign_error_0x10920f0:
+array_assign_error_0x140000ba140:
 	%39 = bitcast [33 x i8]* @array_bounds_error to i8*
 	%40 = call i32 (i8*, ...) @printf(i8* %39)
 	call void @exit(i32 1)
 	unreachable
 
-array_assign_ok_0x1092150:
+array_assign_ok_0x140000ba1e0:
 	%41 = getelementptr %Class.Array, %Class.Array* %23, i32 0, i32 2
 	%42 = load i8*, i8** %41
 	%43 = bitcast i8* %42 to i8**
@@ -273,15 +273,15 @@ array_assign_ok_0x1092150:
 	%75 = icmp slt i32 %72, 0
 	%76 = icmp sge i32 %72, %74
 	%77 = or i1 %75, %76
-	br i1 %77, label %array_access_error_0x10921e0, label %array_access_ok_0x10921e0
+	br i1 %77, label %array_access_error_0x140000ba230, label %array_access_ok_0x140000ba230
 
-array_assign_error_0x1092150:
+array_assign_error_0x140000ba1e0:
 	%78 = bitcast [33 x i8]* @array_bounds_error to i8*
 	%79 = call i32 (i8*, ...) @printf(i8* %78)
 	call void @exit(i32 1)
 	unreachable
 
-array_access_ok_0x10921e0:
+array_access_ok_0x140000ba230:
 	%80 = getelementptr %Class.Array, %Class.Array* %66, i32 0, i32 2
 	%81 = load i8*, i8** %80
 	%82 = bitcast i8* %81 to i8**
@@ -323,15 +323,15 @@ array_access_ok_0x10921e0:
 	%116 = icmp slt i32 %113, 0
 	%117 = icmp sge i32 %113, %115
 	%118 = or i1 %116, %117
-	br i1 %118, label %array_access_error_0x1092270, label %array_access_ok_0x1092270
+	br i1 %118, label %array_access_error_0x140000ba280, label %array_access_ok_0x140000ba280
 
-array_access_error_0x10921e0:
+array_access_error_0x140000ba230:
 	%119 = bitcast [33 x i8]* @array_bounds_error to i8*
 	%120 = call i32 (i8*, ...) @printf(i8* %119)
 	call void @exit(i32 1)
 	unreachable
 
-array_access_ok_0x1092270:
+array_access_ok_0x140000ba280:
 	%121 = getelementptr %Class.Array, %Class.Array* %107, i32 0, i32 2
 	%122 = load i8*, i8** %121
 	%123 = bitcast i8* %122 to i8**
@@ -373,15 +373,15 @@ array_access_ok_0x1092270:
 	%157 = icmp slt i32 %154, 0
 	%158 = icmp sge i32 %154, %156
 	%159 = or i1 %157, %158
-	br i1 %159, label %array_access_error_0x1092300, label %array_access_ok_0x1092300
+	br i1 %159, label %array_access_error_0x140000ba2d0, label %array_access_ok_0x140000ba2d0
 
-array_access_error_0x1092270:
+array_access_error_0x140000ba280:
 	%160 = bitcast [33 x i8]* @array_bounds_error to i8*
 	%161 = call i32 (i8*, ...) @printf(i8* %160)
 	call void @exit(i32 1)
 	unreachable
 
-array_access_ok_0x1092300:
+array_access_ok_0x140000ba2d0:
 	%162 = getelementptr %Class.Array, %Class.Array* %148, i32 0, i32 2
 	%163 = load i8*, i8** %162
 	%164 = bitcast i8* %163 to i8**
@@ -401,15 +401,15 @@ array_access_ok_0x1092300:
 	%177 = icmp slt i32 %174, 0
 	%178 = icmp sge i32 %174, %176
 	%179 = or i1 %177, %178
-	br i1 %179, label %array_access_error_0x1092360, label %array_access_ok_0x1092360
+	br i1 %179, label %array_access_error_0x140000ba320, label %array_access_ok_0x140000ba320
 
-array_access_error_0x1092300:
+array_access_error_0x140000ba2d0:
 	%180 = bitcast [33 x i8]* @array_bounds_error to i8*
 	%181 = call i32 (i8*, ...) @printf(i8* %180)
 	call void @exit(i32 1)
 	unreachable
 
-array_access_ok_0x1092360:
+array_access_ok_0x140000ba320:
 	%182 = getelementptr %Class.Array, %Class.Array* %168, i32 0, i32 2
 	%183 = load i8*, i8** %182
 	%184 = bitcast i8* %183 to i8**
@@ -434,7 +434,7 @@ array_access_ok_0x1092360:
 	store i32 0, i32* %201
 	ret %Class.Int* %199
 
-array_access_error_0x1092360:
+array_access_error_0x140000ba320:
 	%202 = bitcast [33 x i8]* @array_bounds_error to i8*
 	%203 = call i32 (i8*, ...) @printf(i8* %202)
 	call void @exit(i32 1)

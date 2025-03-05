@@ -186,6 +186,7 @@ func (sa *SemanticAnalyser) Errors() []string {
 }
 
 func (sa *SemanticAnalyser) Analyze(program *ast.Program) {
+	// TODO: This method could be refactored into smaller methods/functions.
 	mainFound := false
 
 	// Set to track class names and detect duplicates
