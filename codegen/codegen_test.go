@@ -1,6 +1,7 @@
 package codegen_test
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -12,31 +13,26 @@ import (
 
 func TestCodegenMainEntry(t *testing.T) {
 	source := `
-
-    class B inherits C{
-    method() : Int { 0 };
-    };
-
-    class C {
-    method_1() : Int { 0 };
-    };
-    
-    class Main{
-
-    b : B <- new B;
-    x : B  <- new B;
-    l : Int <- 0;
-
-    main() : Int {
-    {
-    case x of
-    b : B => {
-    0
-    }
-esac;
-0
-}
-    };
+	class Main {
+    io : IO <- new IO;
+   factorial(n : Int) : Int {
+      if n <= 1 then 1 else n * self.factorial(n-1) fi;
+   };
+   
+   main() : Int {
+      {
+         let 
+             i : Int <- 0
+         in {
+            io.out_string("Factorial Calculator\n");
+            while i <= 10 loop {
+               io.out_int(self.factorial(i));
+               i <- i + 1;
+            } pool;
+            0;
+         };
+      }
+   };
 };
 `
 	// 1. Lexing
@@ -56,7 +52,8 @@ esac;
 	// Generate the program's LLVM IR.
 	cg.GenProgram(program)
 	irStr := cg.Module.String()
-    t.Error(irStr)
+	fmt.Println(irStr)
+    
 }
 
 
