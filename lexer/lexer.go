@@ -1,496 +1,343 @@
+// Package lexer splits Cool source text into tokens, following section 10
+// of the Cool manual.
 package lexer
 
 import (
-	"bufio"
 	"fmt"
-	"io"
 	"strconv"
 	"strings"
-	"unicode"
 )
 
-type TokenType int
+type Kind int
 
-// The list of token types
 const (
-	EOF TokenType = iota
-	ERROR
+	EOF Kind = iota
+	Error
+	TypeID
+	ObjectID
+	IntConst
+	StrConst
+	BoolConst
 
-	// self and self_type
-	SELF
-	SELF_TYPE
+	// Keywords.
+	Class
+	Else
+	Fi
+	If
+	In
+	Inherits
+	IsVoid
+	Let
+	Loop
+	Pool
+	Then
+	While
+	Case
+	Esac
+	New
+	Of
+	Not
 
-	// Keywords
-	CLASS
-	INHERITS
-	ISVOID
-	IF
-	ELSE
-	FI
-	THEN
-	LET
-	IN
-	WHILE
-	CASE
-	ESAC
-	LOOP
-	POOL
-	NEW
-	OF
-	NOT
-
-	// Data types
-	STR_CONST
-	BOOL_CONST
-	INT_CONST
-
-	// Identifiers
-	TYPEID
-	OBJECTID
-
-	// Operators
-	ASSIGN // <-
-	DARROW // =>
-	LT     // <
-	LE     // <=
-	EQ     // =
-	PLUS   // +
-	MINUS  // -
-	TIMES  // *
-	DIVIDE // /
-	LPAREN // (
-	RPAREN // )
-	LBRACE // {
-	RBRACE // }
-	SEMI   // ;
-	COLON  // :
-	COMMA  // ,
-	DOT    // .
-	AT     // @
-	NEG    // ~
-	AND	// &
-	OR
-	LBRACKET // [
-	RBRACKET // ]
+	// Symbols.
+	LBrace   // {
+	RBrace   // }
+	LParen   // (
+	RParen   // )
+	LBracket // [  (array extension)
+	RBracket // ]
+	Semi     // ;
+	Colon    // :
+	Comma    // ,
+	Dot      // .
+	At       // @
+	Tilde    // ~
+	Star     // *
+	Slash    // /
+	Plus     // +
+	Minus    // -
+	Less     // <
+	LessEq   // <=
+	Equal    // =
+	Assign   // <-
+	Arrow    // =>
 )
 
-func (tt TokenType) String() string {
-    return [...]string{
-        "EOF",        // 0
-        "ERROR",      // 1
-        "SELF",       // 2
-        "SELF_TYPE",  // 3
-        "CLASS",      // 4
-        "INHERITS",   // 5
-        "ISVOID",     // 6
-        "IF",         // 7
-        "ELSE",       // 8
-        "FI",         // 9
-        "THEN",       // 10
-        "LET",        // 11
-        "IN",         // 12
-        "WHILE",      // 13
-        "CASE",       // 14
-        "ESAC",       // 15
-        "LOOP",       // 16
-        "POOL",       // 17
-        "NEW",        // 18
-        "OF",         // 19
-        "NOT",        // 20
-        "STR_CONST",  // 21
-        "BOOL_CONST", // 22
-        "INT_CONST",  // 23
-        "TYPEID",     // 24
-        "OBJECTID",   // 25
-        "ASSIGN",     // 26
-        "DARROW",     // 27
-        "LT",         // 28
-        "LE",         // 29
-        "EQ",         // 30
-        "PLUS",       // 31
-        "MINUS",      // 32
-        "TIMES",      // 33
-        "DIVIDE",     // 34
-        "LPAREN",     // 35
-        "RPAREN",     // 36
-        "LBRACE",     // 37
-        "RBRACE",     // 38
-        "SEMI",       // 39
-        "COLON",      // 40
-        "COMMA",      // 41
-        "DOT",        // 42
-        "AT",         // 43
-        "NEG",        // 44
-		"AND",        // 45
-		"OR",         // 46
-		"LBRACKET",   // 47
-		"RBRACKET",   // 48
-    }[tt]
+var keywords = map[string]Kind{
+	"class": Class, "else": Else, "fi": Fi, "if": If, "in": In,
+	"inherits": Inherits, "isvoid": IsVoid, "let": Let, "loop": Loop,
+	"pool": Pool, "then": Then, "while": While, "case": Case, "esac": Esac,
+	"new": New, "of": Of, "not": Not,
 }
 
-// Token represents a lexical token with its type, value, and position.
+var names = map[Kind]string{
+	EOF: "end of file", Error: "error", TypeID: "type name", ObjectID: "name",
+	IntConst: "integer", StrConst: "string", BoolConst: "boolean",
+	LBrace: "'{'", RBrace: "'}'", LParen: "'('", RParen: "')'",
+	LBracket: "'['", RBracket: "']'", Semi: "';'", Colon: "':'", Comma: "','",
+	Dot: "'.'", At: "'@'", Tilde: "'~'", Star: "'*'", Slash: "'/'",
+	Plus: "'+'", Minus: "'-'", Less: "'<'", LessEq: "'<='", Equal: "'='",
+	Assign: "'<-'", Arrow: "'=>'",
+}
+
+func (k Kind) String() string {
+	if s, ok := names[k]; ok {
+		return s
+	}
+	for word, kw := range keywords {
+		if kw == k {
+			return "'" + word + "'"
+		}
+	}
+	return fmt.Sprintf("Kind(%d)", int(k))
+}
+
 type Token struct {
-	Type    TokenType
-	Literal string
-	Line    int
-	Column  int
+	Kind Kind
+	Text string // identifier name, string value, or error message
+	Int  int32
+	Bool bool
+	Line int
 }
 
-// Lexer is the lexical analyzer.
+const maxStringLen = 1024
+
+// Lexer reads tokens from one source text.
 type Lexer struct {
-	reader *bufio.Reader
-	line   int
-	column int
-	char   rune
+	src  string
+	pos  int
+	line int
 }
 
-// NewLexer creates a new lexer from an io.Reader
-func NewLexer(reader io.Reader) *Lexer {
-	l := &Lexer{
-		reader: bufio.NewReader(reader),
-		line:   1,
-		column: 0,
-		char:   ' ',
-	}
-	return l
-}
+func NewLexer(src string) *Lexer { return &Lexer{src: src, line: 1} }
 
-// readChar reads the next character from the input.
-func (l *Lexer) readChar() {
-	var err error
-	l.char, _, err = l.reader.ReadRune()
-	if err != nil {
-		l.char = 0 // EOF
-	}
-
-	l.column++
-	if l.char == '\n' {
-		l.line++
-		l.column = 0
-	}
-}
-
-// peekChar returns the next character without advancing the stream.
-func (l *Lexer) peekChar() rune {
-	char, _, err := l.reader.ReadRune()
-	if err != nil {
-		return 0
-	}
-	l.reader.UnreadRune()
-	return char
-}
-
-// skipWhiteSpace whitespace characters.
-func (l *Lexer) skipWhiteSpace() {
-	for unicode.IsSpace(l.char) {
-		l.readChar()
-	}
-}
-
-func (l *Lexer) readNumber() (string, bool) {
-	var sb strings.Builder
-	for unicode.IsDigit(l.char) {
-		sb.WriteRune(l.char)
-		l.readChar()
-	}
-	
-	return sb.String(), true
-}
-
-func isIdentifierStart(char rune) bool {
-	return unicode.IsLetter(char) || char == '_'
-}
-
-func isIdentifierPart(char rune) bool {
-	return isIdentifierStart(char) || unicode.IsDigit(char)
-}
-
-func (l *Lexer) readIdentifier() string {
-	var sb strings.Builder
-	for isIdentifierPart(l.char) {
-		sb.WriteRune(l.char)
-		l.readChar()
-	}
-	return sb.String()
-}
-
-func (l *Lexer) readString() (string, error) {
-	var sb strings.Builder
-	l.readChar() // Move past the opening quote
-
-	for l.char != '"' {
-		if l.char == 0 {
-			return "", fmt.Errorf("EOF in string constant")
+// All returns every token up to and including EOF.
+func All(src string) []Token {
+	l := NewLexer(src)
+	var toks []Token
+	for {
+		t := l.Next()
+		toks = append(toks, t)
+		if t.Kind == EOF {
+			return toks
 		}
-		if l.char == '\n' {
-			return "", fmt.Errorf("unterminated string constant")
-		}
-		if l.char == '\\' {
-			l.readChar() // Move past the backslash
-			switch l.char {
-			case 'b':
-				sb.WriteRune('\b')
-			case 't':
-				sb.WriteRune('\t')
-			case 'n':
-				sb.WriteRune('\n')
-			case 'f':
-				sb.WriteRune('\f')
-			case '\\':
-				sb.WriteRune('\\')
-			case '"':
-				sb.WriteRune('"')
-			default:
-				// For any other character after a backslash, just write it as is
-				sb.WriteRune('\\')   // Write the backslash
-				sb.WriteRune(l.char) // Write the character following the backslash
-			}
-		} else {
-			sb.WriteRune(l.char)
-		}
-		l.readChar()
 	}
-
-	l.readChar() // Move past the closing quote
-	return sb.String(), nil
 }
 
-func (l *Lexer) NextToken() Token {
-	l.skipWhiteSpace()
-
-	tok := Token{
-		Line:   l.line,
-		Column: l.column,
+func (l *Lexer) peek(off int) byte {
+	if l.pos+off < len(l.src) {
+		return l.src[l.pos+off]
 	}
+	return 0
+}
 
+func (l *Lexer) errorf(format string, args ...any) Token {
+	return Token{Kind: Error, Text: fmt.Sprintf(format, args...), Line: l.line}
+}
+
+// Next returns the next token. After an Error token, lexing goes on.
+func (l *Lexer) Next() Token {
+	if t, ok := l.skipSpaceAndComments(); !ok {
+		return t
+	}
+	if l.pos >= len(l.src) {
+		return Token{Kind: EOF, Line: l.line}
+	}
+	c := l.src[l.pos]
+	line := l.line
+	tok := func(k Kind, n int) Token {
+		l.pos += n
+		return Token{Kind: k, Line: line}
+	}
 	switch {
-	case l.char == 0:
-		tok.Type = EOF
-		tok.Literal = ""
-	case l.char == '(':
-		if l.peekChar() == '*' {
-			// This is a multi-line comment
-			l.readChar() // Read the '*'
-			l.readChar() // Move past the '(*'
+	case isDigit(c):
+		start := l.pos
+		for l.pos < len(l.src) && isDigit(l.src[l.pos]) {
+			l.pos++
+		}
+		n, err := strconv.ParseInt(l.src[start:l.pos], 10, 32)
+		if err != nil {
+			return l.errorf("integer constant too large: %s", l.src[start:l.pos])
+		}
+		return Token{Kind: IntConst, Int: int32(n), Line: line}
+	case isLetter(c):
+		start := l.pos
+		for l.pos < len(l.src) && (isLetter(l.src[l.pos]) || isDigit(l.src[l.pos]) || l.src[l.pos] == '_') {
+			l.pos++
+		}
+		word := l.src[start:l.pos]
+		lower := strings.ToLower(word)
+		if k, ok := keywords[lower]; ok {
+			return Token{Kind: k, Line: line}
+		}
+		// true and false must start with a lower-case letter.
+		if (lower == "true" || lower == "false") && c >= 'a' && c <= 'z' {
+			return Token{Kind: BoolConst, Bool: lower == "true", Line: line}
+		}
+		if c >= 'A' && c <= 'Z' {
+			return Token{Kind: TypeID, Text: word, Line: line}
+		}
+		return Token{Kind: ObjectID, Text: word, Line: line}
+	case c == '"':
+		return l.readString()
+	}
+	two := l.src[l.pos:min(l.pos+2, len(l.src))]
+	switch two {
+	case "<=":
+		return tok(LessEq, 2)
+	case "<-":
+		return tok(Assign, 2)
+	case "=>":
+		return tok(Arrow, 2)
+	case "*)":
+		l.pos += 2
+		return l.errorf("unmatched *)")
+	}
+	switch c {
+	case '{':
+		return tok(LBrace, 1)
+	case '}':
+		return tok(RBrace, 1)
+	case '(':
+		return tok(LParen, 1)
+	case ')':
+		return tok(RParen, 1)
+	case '[':
+		return tok(LBracket, 1)
+	case ']':
+		return tok(RBracket, 1)
+	case ';':
+		return tok(Semi, 1)
+	case ':':
+		return tok(Colon, 1)
+	case ',':
+		return tok(Comma, 1)
+	case '.':
+		return tok(Dot, 1)
+	case '@':
+		return tok(At, 1)
+	case '~':
+		return tok(Tilde, 1)
+	case '*':
+		return tok(Star, 1)
+	case '/':
+		return tok(Slash, 1)
+	case '+':
+		return tok(Plus, 1)
+	case '-':
+		return tok(Minus, 1)
+	case '<':
+		return tok(Less, 1)
+	case '=':
+		return tok(Equal, 1)
+	}
+	l.pos++
+	if c >= 0x20 && c < 0x7f {
+		return l.errorf("invalid character %q", c)
+	}
+	return l.errorf("invalid character \\x%02x", c)
+}
+
+// skipSpaceAndComments returns ok=false with an Error token for an
+// unterminated block comment.
+func (l *Lexer) skipSpaceAndComments() (Token, bool) {
+	for l.pos < len(l.src) {
+		c := l.src[l.pos]
+		switch {
+		case c == '\n':
+			l.line++
+			l.pos++
+		case c == ' ' || c == '\t' || c == '\r' || c == '\f' || c == '\v':
+			l.pos++
+		case c == '-' && l.peek(1) == '-':
+			for l.pos < len(l.src) && l.src[l.pos] != '\n' {
+				l.pos++
+			}
+		case c == '(' && l.peek(1) == '*':
+			l.pos += 2
 			depth := 1
 			for depth > 0 {
-				if l.char == 0 {
-					// End of file reached without closing the comment
-					// Handle error or return an appropriate token
-					tok.Type = ERROR
-					tok.Literal = "Unterminated comment"
-					return tok
+				if l.pos >= len(l.src) {
+					return l.errorf("EOF in comment"), false
 				}
-				if l.char == '*' && l.peekChar() == ')' {
-					l.readChar() // Read the '*'
-					l.readChar() // Read the ')'
-					depth--
-				} else if l.char == '(' && l.peekChar() == '*' {
-					l.readChar() // Read the '('
-					l.readChar() // Read the '*'
+				switch {
+				case l.src[l.pos] == '(' && l.peek(1) == '*':
 					depth++
-				} else {
-					l.readChar()
+					l.pos += 2
+				case l.src[l.pos] == '*' && l.peek(1) == ')':
+					depth--
+					l.pos += 2
+				default:
+					if l.src[l.pos] == '\n' {
+						l.line++
+					}
+					l.pos++
 				}
 			}
-			return l.NextToken() // Skip the comment and get the next token
-		} else {
-			tok.Type = LPAREN
-			tok.Literal = "("
-			l.readChar()
-		}
-	case l.char == ')':
-		tok.Type = RPAREN
-		tok.Literal = ")"
-		l.readChar()
-	case l.char == '{':
-		tok.Type = LBRACE
-		tok.Literal = "{"
-		l.readChar()
-	case l.char == '}':
-		tok.Type = RBRACE
-		tok.Literal = "}"
-		l.readChar()
-	case l.char == '[':
-		tok.Type = LBRACKET
-		tok.Literal = "["
-		l.readChar()
-	case l.char == ']':
-		tok.Type = RBRACKET
-		tok.Literal = "]"
-		l.readChar()
-	case l.char == ';':
-		tok.Type = SEMI
-		tok.Literal = ";"
-		l.readChar()
-	case l.char == ':':
-		tok.Type = COLON
-		tok.Literal = ":"
-		l.readChar()
-	case l.char == ',':
-		tok.Type = COMMA
-		tok.Literal = ","
-		l.readChar()
-	case l.char == '+':
-		tok.Type = PLUS
-		tok.Literal = "+"
-		l.readChar()
-	case l.char == '*':
-		tok.Type = TIMES
-		tok.Literal = "*"
-		l.readChar()
-	case l.char == '@':
-		tok.Type = AT
-		tok.Literal = "@"
-		l.readChar()
-	case l.char == '-':
-		if l.peekChar() == '-' {
-			// This is a single-line comment
-			for l.char != '\n' && l.char != 0 {
-				l.readChar()
-			}
-			return l.NextToken() // Skip the comment and get the next token
-		} else {
-			tok.Type = MINUS
-			tok.Literal = "-"
-			l.readChar()
-		}
-
-	case l.char == '/':
-		tok.Type = DIVIDE
-		tok.Literal = "/"
-		l.readChar()
-	case l.char == '~':
-		tok.Type = NEG
-		tok.Literal = "~"
-		l.readChar()
-	case l.char == '&':
-		tok.Type = AND
-		tok.Literal = "&"
-		l.readChar()
-	case l.char == '|':
-		tok.Type = OR
-		tok.Literal = "|"
-		l.readChar()
-	case l.char == '.':
-		tok.Type = DOT
-		tok.Literal = "."
-		l.readChar()
-	case l.char == '=':
-		if l.peekChar() == '>' {
-			tok.Type = DARROW
-			tok.Literal = "=>"
-			l.readChar()
-			l.readChar()
-		} else {
-			tok.Type = EQ
-			tok.Literal = "="
-			l.readChar()
-		}
-	// Could be LT, LE, or ASSIGN
-	case l.char == '<':
-		if l.peekChar() == '-' {
-			tok.Type = ASSIGN
-			tok.Literal = "<-"
-			l.readChar()
-			l.readChar()
-		} else if l.peekChar() == '=' {
-			tok.Type = LE
-			tok.Literal = "<="
-			l.readChar()
-			l.readChar()
-		} else {
-			tok.Type = LT
-			tok.Literal = "<"
-			l.readChar()
-		}
-	case l.char == '"':
-		str, err := l.readString()
-		if err != nil {
-			tok.Type = ERROR
-			tok.Literal = err.Error()
-		} else {
-			tok.Type = STR_CONST
-			tok.Literal = str
-		}
-	case unicode.IsDigit(l.char):
-		num, isValid := l.readNumber()
-		if !isValid {
-			tok.Type = ERROR
-			tok.Literal = "Invalid number" // Include the invalid part in the error message
-		}else{
-		if _, err := strconv.Atoi(num); err != nil {
-			tok.Type = ERROR
-			tok.Literal = "Number out of range"
-		} else {
-			tok.Type = INT_CONST
-			tok.Literal = num
+		default:
+			return Token{}, true
 		}
 	}
-	case isIdentifierStart(l.char):
-		identifier := l.readIdentifier()
-		tok.Literal = identifier
-		// Boolean keywords are case sensitive
-		if identifier == "true" || identifier == "false" {
-			tok.Type = BOOL_CONST
-			tok.Literal = identifier
-		} else if identifier == "self" {
-			tok.Type = SELF
-		} else if identifier == "SELF_TYPE" {
-			tok.Type = TYPEID
-			tok.Literal = "SELF_TYPE"
-		} else {
-			switch strings.ToLower(identifier) {
-			// Handle keywords
-			case "class":
-				tok.Type = CLASS
-			case "if":
-				tok.Type = IF
-			case "fi":
-				tok.Type = FI
-			case "else":
-				tok.Type = ELSE
-			case "then":
-				tok.Type = THEN
-			case "case":
-				tok.Type = CASE
-			case "esac":
-				tok.Type = ESAC
-			case "while":
-				tok.Type = WHILE
-			case "loop":
-				tok.Type = LOOP
-			case "pool":
-				tok.Type = POOL
-			case "of":
-				tok.Type = OF
-			case "let":
-				tok.Type = LET
-			case "in":
-				tok.Type = IN
-			case "inherits":
-				tok.Type = INHERITS
-			case "isvoid":
-				tok.Type = ISVOID
-			case "new":
-				tok.Type = NEW
-			case "not":
-				tok.Type = NOT
-			// Handle boolean const
-			default:
-				if unicode.IsUpper(rune(identifier[0])) {
-					// Types are all starting with an upper case.
-					tok.Type = TYPEID
-				} else {
-					// If not a type then its an object.
-					tok.Type = OBJECTID
-				}
-			}
-		}
-	default:
-		tok.Type = ERROR
-		tok.Literal = fmt.Sprintf("Unexpected character: %c", l.char)
-		l.readChar()
-	}
-	return tok
+	return Token{}, true
 }
+
+func (l *Lexer) readString() Token {
+	line := l.line
+	l.pos++ // opening quote
+	var b strings.Builder
+	var bad string // first error; the rest of the string is still consumed
+	for {
+		if l.pos >= len(l.src) {
+			return l.errorf("EOF in string constant")
+		}
+		c := l.src[l.pos]
+		switch c {
+		case '"':
+			l.pos++
+			if bad != "" {
+				return Token{Kind: Error, Text: bad, Line: line}
+			}
+			if b.Len() > maxStringLen {
+				return Token{Kind: Error, Text: "string constant too long", Line: line}
+			}
+			return Token{Kind: StrConst, Text: b.String(), Line: line}
+		case '\n':
+			// The string ends here; lexing goes on at the next line.
+			l.pos++
+			l.line++
+			return Token{Kind: Error, Text: "unterminated string constant", Line: line}
+		case 0:
+			bad = "string contains null character"
+			l.pos++
+		case '\\':
+			l.pos++
+			if l.pos >= len(l.src) {
+				return l.errorf("EOF in string constant")
+			}
+			e := l.src[l.pos]
+			l.pos++
+			switch e {
+			case 'b':
+				b.WriteByte('\b')
+			case 't':
+				b.WriteByte('\t')
+			case 'n':
+				b.WriteByte('\n')
+			case 'f':
+				b.WriteByte('\f')
+			case 0:
+				bad = "string contains escaped null character"
+			case '\n':
+				l.line++
+				b.WriteByte('\n')
+			default:
+				b.WriteByte(e)
+			}
+		default:
+			b.WriteByte(c)
+			l.pos++
+		}
+	}
+}
+
+func isDigit(c byte) bool  { return c >= '0' && c <= '9' }
+func isLetter(c byte) bool { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') }

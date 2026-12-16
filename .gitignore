@@ -1,0 +1,6 @@
+/coolc
+*.exe
+*.ll
+# executables built from the test programs
+/testdata/run/*
+!/testdata/run/*.*

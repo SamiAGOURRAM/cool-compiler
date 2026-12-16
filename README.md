@@ -1,146 +1,61 @@
-# COOL Compiler
+# cool-compiler
 
-This project delivers a comprehensive implementation of a compiler for the COOL language (Classroom Object-Oriented Language), developed in Go using the [llir/llvm](https://github.com/llir/llvm) bindings to generate LLVM IR. The compiler transforms COOL source code into executable binaries via a multi-stage pipeline, handling complex object-oriented features including inheritance, dynamic dispatch, and runtime type checking.
+A compiler for [Cool](https://theory.stanford.edu/~aiken/software/cool/cool-manual.pdf), the Classroom Object-Oriented Language, written in Go. It compiles Cool to LLVM IR, then to a native executable with clang. It also supports arrays, as an extension.
 
-## Compiler Architecture
+```sh
+go build -o coolc ./cmd/coolc
+./coolc testdata/run/hello.cl && ./testdata/run/hello   # needs clang 15 or later
+./coolc -S testdata/run/hello.cl                         # write LLVM IR only
+```
 
-The compiler follows a traditional multi-phase compilation pipeline with several sophisticated components:
+```cool
+class Main inherits IO {
+  main() : Object { out_string("Hello, World!\n") };
+};
+```
 
-### 1. Lexical Analysis & Parsing
-The first phase constructs an Abstract Syntax Tree (AST) from COOL source code:
+## What it supports
 
-- **Custom Lexer**: Tokenizes the source file according to COOL's lexical specifications, handling string literals, numeric constants, identifiers, and operators.
-- **Recursive Descent Parser**: Builds a structured AST from the token stream, capturing nested expressions, class definitions, and method declarations.
+The whole language of the Cool manual:
 
-### 2. Semantic Analysis
-The second phase performs comprehensive static analysis to ensure type correctness:
+- classes, single inheritance, attributes with initializers, method overriding
+- dynamic dispatch, static dispatch (`e@T.m()`), `SELF_TYPE`, `new SELF_TYPE`
+- `let`, `case`, `if`, `while`, blocks, `isvoid`, arithmetic, comparison, `not`
+- the basic classes `Object`, `IO`, `Int`, `String`, `Bool` with all their methods
+- the full type checker, with an error message and a line number for each mistake
+- runtime errors with a line number: dispatch to void, case on void, no matching case branch, division by zero, `substr` out of range
 
-- **Symbol Table Construction**: Builds a multi-level symbol environment that provides name resolution for:
-  - Class-level scope (for attributes and methods)
-  - Block-level scope (for local variables in expressions)
-  - Proper handling of the implicit `self` reference
+Extension: arrays.
 
-- **Inheritance Management**:
-  - Constructs a complete class hierarchy graph with cycle detection
-  - Validates inheritance constraints (e.g., prevents inheriting from `Int`, `Bool`, or `String`)
-  - Implements method resolution order for proper method overriding
-  - Calculates the cumulative attribute list for each class by traversing the inheritance chain
+```cool
+let a : Array[Int] <- new Array[Int](10) in {
+  a[0] <- 42;
+  out_int(a[0] + a.length());
+}
+```
 
-- **Type Checking System**:
-  - Enforces COOL's static typing rules for expressions, assignments, and method calls
-  - Validates conformance to declared types across all expressions
-  - Handles the special `SELF_TYPE` construct for polymorphic return types
+`Array[T]` works for any element type, including nested arrays. Elements start with the default value of `T`. An index outside the array stops the program with an error.
 
-- **Error Recovery**:
-  - Uses a error recovery mechanism to continue analysis after encountering errors
-  - Reports detailed error messages with source location information
-  - Substitutes error types when necessary to allow analysis to proceed
+## How it works
 
-### 3. Code Generation
-The third phase transforms the type-annotated AST into LLVM Intermediate Representation (IR):
+| Phase | Package | What it does |
+|---|---|---|
+| Lexer | `lexer` | Tokens, nested comments, string escapes, lexical errors (manual §10) |
+| Parser | `parser` | Recursive descent, one function per precedence level (§11) |
+| Type checker | `semant` | Class hierarchy, inheritance rules, type rules with `SELF_TYPE` and joins (§12). It records the static type of each expression. |
+| Code generator | `codegen` | LLVM IR. Each object points to a class descriptor with its method table. `Int` and `Bool` stay unboxed until they flow into an `Object` slot. |
+| Runtime | `rt/c/runtime.c` | Built-in methods, allocation, boxing, runtime errors (about 220 lines of C) |
 
-- **LLVM Type Mapping**:
-  - Maps COOL classes to LLVM struct types with a consistent layout pattern
-  - Reserves field 0 in all objects for a virtual method table (vtable) pointer
-  - Arranges object fields according to the inheritance hierarchy
-  - Handles primitive types (`Int`, `Bool`, `String`) as boxed objects with special internal fields
+There is no garbage collector: memory is freed when the program exits.
 
-- **Object Management**:
-  - **Boxing/Unboxing**: Implements a systematic approach to convert between COOL's object model and LLVM's primitive types
-  - **Memory Management**: Generates appropriate memory allocation calls for object creation
-  - **Object Initialization**: Produces constructor functions that initialize vtable pointers and default attribute values
+## Tests
 
-- **Method Dispatch Mechanisms**:
-  - **Dynamic Dispatch**: Implements virtual method calls by:
-    1. Extracting the vtable pointer from an object
-    2. Computing the correct method index based on the class hierarchy
-    3. Performing an indirect call through the vtable entry
-  - **Static Dispatch**: Handles explicit type-directed method calls via direct function references
+```sh
+go test ./...
+```
 
-- **Control Flow Generation**:
-  - **If-Expressions**: Creates branching control flow with phi nodes to merge results
-  - **While-Loops**: Implements loop constructs with condition, body, and exit blocks
-  - **Case Expressions**: Generates efficient type-based dispatch with runtime type checking
-  - **Let Expressions**: Handles local variable scoping with appropriate lifetimes
-  - **Block Expressions**: Ensures proper evaluation order and result propagation
+- `testdata/run`: Cool programs, each with its expected output. The test compiles each program with clang, runs it, and compares the output and the exit code. These tests are skipped if clang is not installed.
+- `testdata/errors`: invalid programs, each with the errors it must produce, and their line numbers.
+- Unit tests for the lexer, and for the parser against the precedence table of the manual.
 
-- **Runtime Safety Features**:
-  - **Division by Zero Detection**: Inserts runtime checks before division operations
-  - **Array Bounds Checking**: Validates array indices before element access
-  - **Runtime Errors**: Generates error handling code that reports meaningful messages
-
-
-- **Binary Generation**: Compiles the optimized IR into an executable using Clang:
-  ```
-  clang -v myprogram.ll -o output -fuse-ld=lld -target x86_64-pc-windows-gnu
-  ```
-
-### Runtime System Support
-
-#### Built-in Methods
-The compiler provides implementations for essential built-in methods:
-
-- **Object Class**:
-  - `abort() : Object`: Terminates execution with an error message
-
-- **IO Class**:
-  - `out_string(x : String) : SELF_TYPE`: Displays a string to standard output
-  - `out_int(x : Int) : SELF_TYPE`: Displays an integer to standard output
-
-- **String Class**:
-  - `length() : Int`: Calculates the string's character count
-  - `concat(s : String) : String`: Combines two strings into a new string
-
-### Array Support
-
-The compiler provides support for arrays of any COOL type:
-
-- **Array Declaration & Initialization**:
-  - Syntax for declaring arrays of any class type
-  - Support for array literals and dynamic allocation
-  - Type checking to ensure array element compatibility
-
-- **Memory Layout**:
-  - Arrays use a consistent memory layout with:
-    1. A vtable pointer for array operations
-    2. An integer length field
-    3. A pointer to the contiguous data storage
-
-### Type Comparison Beyond Integers
-
-The compiler implements comparison operations that work consistently across different data types:
-
-- **Primitive Type Comparison**:
-  - Standard numeric comparison for `Int` objects
-  - Boolean equality for `Bool` objects
-  - String comparison for `String` objects using lexicographic ordering
-
-- **Object Comparison**:
-  - Reference equality for object instances
-  - Deep structural comparison when implemented by the class
-
-
-## Usage Guide
-
-To compile and run a COOL program:
-
-1. Place your COOL source code in a file named `myprogram.cl` in the same directory as the compiler.
-
-2. Run the compiler using Go:
-   ```bash
-   go run main.go
-   ```
-
-3. This will generate LLVM IR in a file named `myprogram.ll`.
-
-4. Compile the generated LLVM IR into an executable using Clang:
-   ```bash
-   clang -v myprogram.ll -o program -fuse-ld=lld -target x86_64-pc-windows-gnu
-   ```
-
-5. Run your compiled program:
-   ```bash
-   ./program
-   ```
-
-The compiler automatically handles lexing, parsing, semantic analysis, and code generation. If there are any errors in your COOL program, they will be reported during compilation.
+Tested with clang 16 on Linux.

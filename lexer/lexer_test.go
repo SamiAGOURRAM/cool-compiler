@@ -4,215 +4,79 @@ import (
 	"strings"
 	"testing"
 )
-func TestNextToken(t *testing.T) {
-    tests := []struct {
-        input             string
-        expectedTokenType []TokenType
-        expectedLiteral   []string
-    }{
-        {
-            "attr2 : Bool <- false;",
-            []TokenType{OBJECTID, COLON, TYPEID, ASSIGN, BOOL_CONST, SEMI, EOF},
-            []string{"attr2", ":", "Bool", "<-", "false", ";", ""},
-        }, 
 
-        // Basic structure and keywords
-        {
-            "class Main {};",
-            []TokenType{CLASS, TYPEID, LBRACE, RBRACE, SEMI, EOF},
-            []string{"class", "Main", "{", "}", ";", ""},
-        },
-        {
-            "let a:A in true",
-            []TokenType{LET, OBJECTID, COLON, TYPEID, IN, BOOL_CONST, EOF},
-            []string{"let", "a", ":", "A", "in", "true", ""},
-        },
-        {
-            "case a of b:B => false esac",
-            []TokenType{CASE, OBJECTID, OF, OBJECTID, COLON, TYPEID, DARROW, BOOL_CONST, ESAC, EOF},
-            []string{"case", "a", "of", "b", ":", "B", "=>", "false", "esac", ""},
-        },
-        {
-            "if x < 10 then y <- 20 else z <- 30 fi",
-            []TokenType{IF, OBJECTID, LT, INT_CONST, THEN, OBJECTID, ASSIGN, INT_CONST, ELSE, OBJECTID, ASSIGN, INT_CONST, FI, EOF},
-            []string{"if", "x", "<", "10", "then", "y", "<-", "20", "else", "z", "<-", "30", "fi", ""},
-        },
-        {
-            "while x < 0 loop x <- x - 1 pool",
-            []TokenType{WHILE, OBJECTID, LT, INT_CONST, LOOP, OBJECTID, ASSIGN, OBJECTID, MINUS, INT_CONST, POOL, EOF},
-            []string{"while", "x", "<", "0", "loop", "x", "<-", "x", "-", "1", "pool", ""},
-        },
-        {
-            "isvoid x",
-            []TokenType{ISVOID, OBJECTID, EOF},
-            []string{"isvoid", "x", ""},
-        },
-        {
-            "new T",
-            []TokenType{NEW, TYPEID, EOF},
-            []string{"new", "T", ""},
-        },
-        {
-            "not a",
-            []TokenType{NOT, OBJECTID, EOF},
-            []string{"not", "a", ""},
-        },
-        {
-            "self",
-            []TokenType{SELF, EOF},
-            []string{"self", ""},
-        },
-        {
-            "SELF_TYPE",
-            []TokenType{TYPEID, EOF},
-            []string{"SELF_TYPE", ""},
-        },
-
-        // Strings
-        {
-            `"Hello, World!"`,
-            []TokenType{STR_CONST, EOF},
-            []string{"Hello, World!", ""},
-        },
-        {
-            `"This is a \b backspace"`,
-            []TokenType{STR_CONST, EOF},
-            []string{"This is a \b backspace", ""},
-        },
-        {
-            `"This is a	 tab"`,
-            []TokenType{STR_CONST, EOF},
-            []string{"This is a\t tab", ""},
-        },
-        {
-            `"This is a \n newline"`,
-            []TokenType{STR_CONST, EOF},
-            []string{"This is a \n newline", ""},
-        },
-        {
-            `"This is a \f formfeed"`,
-            []TokenType{STR_CONST, EOF},
-            []string{"This is a \f formfeed", ""},
-        },
-        {
-            `"This is a \\ backslash"`,
-            []TokenType{STR_CONST, EOF},
-            []string{"This is a \\ backslash", ""},
-        },
-        {
-            `"This is a \" quote"`,
-            []TokenType{STR_CONST, EOF},
-            []string{"This is a \" quote", ""},
-        },
-		{
-			`"This is a \123 character"`,
-			[]TokenType{STR_CONST, EOF},
-			[]string{"This is a \\123 character", ""},
-		},
-        {
-            `"This is a
-This is not OK"`,
-            []TokenType{ERROR},
-            []string{"unterminated string constant"},
-        },
-        // {
-        //     `"This is a \0 null"`,
-        //     []TokenType{ERROR},
-        //     []string{"Null character in string constant"},
-        // },
-        {
-            `"This is a`,
-            []TokenType{ERROR, EOF},
-            []string{"EOF in string constant", ""},
-        },
-
-        // Comments
-        {
-            "x <- true;-- One line comment\nx <- false;",
-            []TokenType{OBJECTID, ASSIGN, BOOL_CONST, SEMI, OBJECTID, ASSIGN, BOOL_CONST, SEMI, EOF},
-            []string{"x", "<-", "true", ";", "x", "<-", "false", ";", ""},
-        },
-        {
-            "x <- true; (* Multi-line comment \n second line\n third line comment *) x <- false;",
-            []TokenType{OBJECTID, ASSIGN, BOOL_CONST, SEMI, OBJECTID, ASSIGN, BOOL_CONST, SEMI, EOF},
-            []string{"x", "<-", "true", ";", "x", "<-", "false", ";", ""},
-        },
-        {
-            "x <- true; (* Nested (* comment *) *) x <- false;",
-            []TokenType{OBJECTID, ASSIGN, BOOL_CONST, SEMI, OBJECTID, ASSIGN, BOOL_CONST, SEMI, EOF},
-            []string{"x", "<-", "true", ";", "x", "<-", "false", ";", ""},
-        },
-        {
-            "x <- true; (* Unterminated comment",
-            []TokenType{OBJECTID, ASSIGN, BOOL_CONST, SEMI, ERROR, EOF},
-            []string{"x", "<-", "true", ";", "Unterminated comment", ""},
-        },
-
-        // Identifiers
-        {
-            "a b C d_E F1 G_2",
-            []TokenType{OBJECTID, OBJECTID, TYPEID, OBJECTID, TYPEID, TYPEID, EOF},
-            []string{"a", "b", "C", "d_E", "F1", "G_2", ""},
-        },
-        {
-            "self SELF_TYPE",
-            []TokenType{SELF, TYPEID, EOF},
-            []string{"self", "SELF_TYPE", ""},
-        },
-        {
-            "123 4567 890",
-            []TokenType{INT_CONST, INT_CONST, INT_CONST, EOF},
-            []string{"123", "4567", "890", ""},
-        },
-        {
-            "123abc",
-            []TokenType{INT_CONST,OBJECTID, EOF},
-            []string{"123", "abc", ""},
-        },
-		{
-            "123*12",
-            []TokenType{INT_CONST,TIMES,INT_CONST, EOF},
-            []string{"123", "*","12", "" },
-        },
-		{
-            "123-12",
-            []TokenType{INT_CONST,MINUS,INT_CONST, EOF},
-            []string{"123", "-","12", "" },
-        },
-
-        // Special Notation
-        {
-            "(){};,<=+-@*.",
-            []TokenType{LPAREN, RPAREN, LBRACE, RBRACE, SEMI, COMMA, LE, PLUS,MINUS,AT, TIMES, DOT, EOF},
-            []string{"(", ")", "{", "}", ";", ",", "<=", "+","-","@", "*", ".", ""},
-        },
-
-        // Whitespace
-        {
-            "   \t\n\r\v  ",
-            []TokenType{EOF},
-            []string{""},
-        },
-        {
-            " a \t b \n c \r d \v e ",
-            []TokenType{OBJECTID, OBJECTID, OBJECTID, OBJECTID, OBJECTID, EOF},
-            []string{"a", "b", "c", "d", "e", ""},
-        },
-
-    }
-
-    for _, tt := range tests {
-        l := NewLexer(strings.NewReader(tt.input))
-        for i, expTType := range tt.expectedTokenType {
-            tok := l.NextToken()
-            if tok.Type != expTType {
-                t.Fatalf("[%q]: Wrong token type %d-th Token. expected=%s, got %s, this is the literal %q", tt.input, i, expTType, tok.Type, tok.Literal)
-            }
-            if tok.Literal != tt.expectedLiteral[i] {
-                t.Fatalf("[%q]: Wrong literal at test %d-th Token. expected=%q, got %q", tt.input, i, tt.expectedLiteral[i], tok.Literal)
-            }
-        }
-    }
+func kinds(src string) []Kind {
+	var ks []Kind
+	for _, t := range All(src) {
+		ks = append(ks, t.Kind)
+	}
+	return ks
 }
 
+func TestKeywordsAndIdentifiers(t *testing.T) {
+	toks := All("CLASS Class class iNhErItS tRuE True false fALSE self SELF_TYPE x_1")
+	want := []Kind{Class, Class, Class, Inherits, BoolConst, TypeID, BoolConst, BoolConst, ObjectID, TypeID, ObjectID, EOF}
+	for i, k := range want {
+		if toks[i].Kind != k {
+			t.Fatalf("token %d = %v, want %v", i, toks[i].Kind, k)
+		}
+	}
+	if !toks[4].Bool || toks[6].Bool || toks[7].Bool {
+		t.Fatal("wrong boolean values")
+	}
+}
 
+func TestSymbols(t *testing.T) {
+	got := kinds("<- <= < => = ~ @ . [ ] ( ) { } ; : , + - * /")
+	want := []Kind{Assign, LessEq, Less, Arrow, Equal, Tilde, At, Dot, LBracket, RBracket,
+		LParen, RParen, LBrace, RBrace, Semi, Colon, Comma, Plus, Minus, Star, Slash, EOF}
+	if len(got) != len(want) {
+		t.Fatalf("got %v", got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("token %d = %v, want %v", i, got[i], want[i])
+		}
+	}
+}
+
+func TestCommentsAndLines(t *testing.T) {
+	toks := All("a -- comment\n(* outer (* nested *) still \n comment *) b\n")
+	if len(toks) != 3 || toks[0].Text != "a" || toks[1].Text != "b" || toks[1].Line != 3 {
+		t.Fatalf("got %+v", toks)
+	}
+}
+
+func TestStrings(t *testing.T) {
+	toks := All(`"a\tb\nc\"d\\e\qf" "line\` + "\n" + `next"`)
+	if toks[0].Text != "a\tb\nc\"d\\eqf" {
+		t.Fatalf("escapes: %q", toks[0].Text)
+	}
+	if toks[1].Text != "line\nnext" || toks[2].Line != 2 {
+		t.Fatalf("escaped newline: %+v", toks[1:])
+	}
+}
+
+func TestErrors(t *testing.T) {
+	cases := map[string]string{
+		`"abc` + "\n":                         "unterminated string constant",
+		`"abc`:                                "EOF in string constant",
+		"(* never closed":                     "EOF in comment",
+		"*)":                                  "unmatched *)",
+		"#":                                   "invalid character",
+		"99999999999":                         "integer constant too large",
+		`"` + strings.Repeat("x", 1025) + `"`: "string constant too long",
+		"\"a\x00b\"":                          "null character",
+	}
+	for src, want := range cases {
+		tok := All(src)[0]
+		if tok.Kind != Error || !strings.Contains(tok.Text, want) {
+			t.Errorf("%q: got %v %q, want error %q", src, tok.Kind, tok.Text, want)
+		}
+	}
+	// After an unterminated string, lexing goes on at the next line.
+	toks := All("\"abc\nx")
+	if toks[1].Kind != ObjectID || toks[1].Line != 2 {
+		t.Errorf("no recovery after unterminated string: %+v", toks)
+	}
+}
